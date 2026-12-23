@@ -44,13 +44,14 @@ class MainActivity : ComponentActivity() {
     private var darknessThreshold = 165
     private val printers = mutableListOf<String>()
     private var selectedPrinter: String? = null
-    private var selectedUri: Uri? = null
+    private val selectedUris = mutableListOf<Uri>()
     private var selectedName: String = "document"
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            selectedUri = uri
-            selectedName = queryName(uri)
-            status.text = "الملف جاهز: $selectedName\nاختر الطابعة ثم اضغط طباعة مباشرة"
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            selectedUris.clear()
+            selectedUris.addAll(uris)
+            selectedName = if (uris.size == 1) queryName(uris.first()) else "\${uris.size} ملفات / صور"
+            status.text = "تم اختيار $selectedName\nسيتم طباعة كل الصور وكل صفحات ملفات PDF بالترتيب."
             printButton.isEnabled = selectedPrinter != null
         }
     }
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { scanPrinters() }
         }
         val choose = Button(this).apply {
-            text = "اختيار PDF أو صورة"
+            text = "اختيار ملفات PDF وصور متعددة"
             textSize = 16f
             isAllCaps = false
             setOnClickListener { picker.launch(arrayOf("application/pdf", "image/*")) }
@@ -213,7 +214,7 @@ class MainActivity : ComponentActivity() {
                             isAllCaps = false
                             setOnClickListener {
                                 selectedPrinter = ip
-                                printButton.isEnabled = selectedUri != null
+                                printButton.isEnabled = selectedUris.isNotEmpty()
                                 status.text = "تم اختيار الطابعة: $ip\nالاتصال المباشر جاهز."
                                 for (i in 0 until printerList.childCount) {
                                     (printerList.getChildAt(i) as? Button)?.alpha = 0.72f
@@ -225,7 +226,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (found.contains("192.168.1.99")) {
                         selectedPrinter = "192.168.1.99"
-                        printButton.isEnabled = selectedUri != null
+                        printButton.isEnabled = selectedUris.isNotEmpty()
                         status.append("\nتم تحديد Ricoh تلقائيًا.")
                     }
                 }
@@ -324,7 +325,8 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         if (uri != null) {
-            selectedUri = uri
+            selectedUris.clear()
+            selectedUris.add(uri)
             selectedName = queryName(uri)
             status.text = "تم استلام الملف: $selectedName"
             printButton.isEnabled = selectedPrinter != null
@@ -338,72 +340,83 @@ class MainActivity : ComponentActivity() {
     } catch (_: Exception) { "document" }
 
     private fun printSelectedFile() {
-        val uri = selectedUri ?: run {
-            Toast.makeText(this, "اختر ملفًا أولًا", Toast.LENGTH_SHORT).show()
+        if (selectedUris.isEmpty()) {
+            Toast.makeText(this, "اختر ملفًا أو عدة صور أولًا", Toast.LENGTH_SHORT).show()
             return
         }
         val host = selectedPrinter ?: run {
             Toast.makeText(this, "ابحث عن الطابعة واخترها أولًا", Toast.LENGTH_SHORT).show()
             return
         }
+        val jobs = selectedUris.toList()
         printButton.isEnabled = false
-        status.text = "جاري تجهيز الصفحات وإرسالها مباشرة إلى $host..."
+        status.text = "جاري تجهيز \${jobs.size} ملف وإرسال جميع الصفحات إلى $host..."
         Thread {
             try {
-                val mime = contentResolver.getType(uri) ?: if (selectedName.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress(host, 9100), 4000)
-                    socket.soTimeout = 15000
-                    val output = BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+                    socket.connect(InetSocketAddress(host, 9100), 8000)
+                    socket.soTimeout = 30000
+                    val output = BufferedOutputStream(socket.getOutputStream(), 256 * 1024)
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.write(("\u001b&l" + copies + "X").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + duplexMode + "S").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + paperSource + "H").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + mediaType + "M").toByteArray(Charsets.US_ASCII))
                     output.flush()
-                    if (mime.contains("pdf") || selectedName.lowercase().endsWith(".pdf")) {
-                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF")
-                        pfd.use { descriptor ->
-                            PdfRenderer(descriptor).use { renderer ->
-                                for (index in 0 until renderer.pageCount) {
-                                    runOnUiThread { status.text = "إرسال الصفحة ${index + 1} من ${renderer.pageCount}..." }
-                                    renderer.openPage(index).use { page ->
-                                        val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
-                                        Canvas(bitmap).drawColor(Color.WHITE)
-                                        val scale = min(2480f / page.width, 3508f / page.height)
-                                        val renderWidth = (page.width * scale).toInt()
-                                        val renderHeight = (page.height * scale).toInt()
-                                        val left = (2480 - renderWidth) / 2
-                                        val top = (3508 - renderHeight) / 2
-                                        page.render(
-                                            bitmap,
-                                            Rect(left, top, left + renderWidth, top + renderHeight),
-                                            null,
-                                            PdfRenderer.Page.RENDER_MODE_FOR_PRINT
-                                        )
-                                        sendBitmapAsPcl(output, bitmap, darknessThreshold)
-                                        bitmap.recycle()
+                    var totalPagesSent = 0
+                    jobs.forEachIndexed { fileIndex, uri ->
+                        val name = queryName(uri)
+                        val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
+                        if (mime.contains("pdf") || name.lowercase().endsWith(".pdf")) {
+                            val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF: $name")
+                            pfd.use { descriptor ->
+                                PdfRenderer(descriptor).use { renderer ->
+                                    if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
+                                    for (index in 0 until renderer.pageCount) {
+                                        runOnUiThread { status.text = "ملف \${fileIndex + 1}/\${jobs.size}: $name\nإرسال الصفحة \${index + 1} من \${renderer.pageCount}..." }
+                                        renderer.openPage(index).use { page ->
+                                            val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+                                            try {
+                                                Canvas(bitmap).drawColor(Color.WHITE)
+                                                val scale = min(2480f / page.width, 3508f / page.height)
+                                                val renderWidth = (page.width * scale).toInt()
+                                                val renderHeight = (page.height * scale).toInt()
+                                                val left = (2480 - renderWidth) / 2
+                                                val top = (3508 - renderHeight) / 2
+                                                page.render(bitmap, Rect(left, top, left + renderWidth, top + renderHeight), null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                                sendBitmapAsPcl(output, bitmap, darknessThreshold)
+                                                output.flush()
+                                                totalPagesSent++
+                                            } finally {
+                                                bitmap.recycle()
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        } else if (mime.startsWith("image/")) {
+                            runOnUiThread { status.text = "ملف \${fileIndex + 1}/\${jobs.size}: تجهيز الصورة $name..." }
+                            val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة: $name")
+                            val page = try { makeA4Page(bitmap) } finally { bitmap.recycle() }
+                            try {
+                                sendBitmapAsPcl(output, page, darknessThreshold)
+                                output.flush()
+                                totalPagesSent++
+                            } finally {
+                                page.recycle()
+                            }
+                        } else {
+                            error("نوع الملف غير مدعوم: $name")
                         }
-                    } else if (mime.startsWith("image/")) {
-                        val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة")
-                        val page = makeA4Page(bitmap)
-                        bitmap.recycle()
-                        sendBitmapAsPcl(output, page, darknessThreshold)
-                        page.recycle()
-                    } else {
-                        error("الملف غير مدعوم. اختر PDF أو صورة.")
                     }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
+                    runOnUiThread { status.text = "اكتمل إرسال \${totalPagesSent} صفحة من \${jobs.size} ملف إلى الطابعة." }
                 }
-                runOnUiThread { status.text = "تم إرسال المهمة مباشرة إلى الطابعة بنجاح." }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "فشلت الطباعة: ${e.message ?: "تحقق من اتصال الطابعة"}" }
+                runOnUiThread { status.text = "توقفت الطباعة: \${e.message ?: "تحقق من الاتصال"}" }
             } finally {
-                runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUri != null }
+                runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUris.isNotEmpty() }
             }
         }.start()
     }
