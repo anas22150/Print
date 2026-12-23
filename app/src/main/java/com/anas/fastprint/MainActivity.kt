@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this).setTitle("إعدادات الطباعة").setItems(options) { _, which ->
             when (which) {
                 0 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة")) { duplexMode = it }
-                1 -> chooseSetting("عدد النسخ", (1..20).map { "$it نسخة" }.toTypedArray()) { copies = it + 1 }
+                1 -> chooseSetting("عدد النسخ", (1..200).map { "$it نسخة" }.toTypedArray()) { copies = it + 1 }
                 2 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1")) { paperSource = if (it == 1) 4 else 0 }
                 3 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن")) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
                 4 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن")) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
