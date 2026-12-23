@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var settingsSummary: TextView
     private var duplexMode = 0
     private var copies = 1
+    private var collateCopies = true
     private var paperSource = 0
     private var mediaType = 0
     private var darknessThreshold = 165
@@ -168,24 +169,25 @@ class MainActivity : ComponentActivity() {
         val source = if (paperSource == 4) "الدرج 1" else "تلقائي"
         val media = when (mediaType) { 4 -> "ورق ثقيل"; 6 -> "كرتون"; 7 -> "ورق ترويسة"; 8 -> "ظروف"; 9 -> "ورق خشن"; else -> "ورق عادي" }
         val darkness = when (darknessThreshold) { 120 -> "فاتح"; 165 -> "متوسط"; else -> "داكن" }
-        return "النسخ: $copies | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness"
+        return "النسخ: $copies | الترتيب: " + (if (collateCopies) "مُجمّع" else "غير مُجمّع") + " | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness"
     }
 
     private fun showPrintSettings() {
-        val options = arrayOf("الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة")
+        val options = arrayOf("ترتيب النسخ", "الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة")
         AlertDialog.Builder(this).setTitle("إعدادات الطباعة").setItems(options) { _, which ->
             when (which) {
-                0 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة")) { duplexMode = it }
-                1 -> chooseSetting("عدد النسخ", (1..200).map { "$it نسخة" }.toTypedArray()) { copies = it + 1 }
-                2 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1")) { paperSource = if (it == 1) 4 else 0 }
-                3 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن")) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
-                4 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن")) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
+                0 -> chooseSetting("ترتيب النسخ", arrayOf("مُجمّع: 1، 2، 3... ثم تكرار المجموعة", "غير مُجمّع: تكرار كل صفحة"), if (collateCopies) 0 else 1) { collateCopies = it == 0 }
+                1 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة"), duplexMode) { duplexMode = it }
+                2 -> chooseSetting("عدد النسخ", (1..200).map { "$it نسخة" }.toTypedArray(), copies - 1) { copies = it + 1 }
+                3 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1"), if (paperSource == 4) 1 else 0) { paperSource = if (it == 1) 4 else 0 }
+                4 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن"), when (mediaType) { 4 -> 1; 6 -> 2; 7 -> 3; 8 -> 4; 9 -> 5; else -> 0 }) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
+                5 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن"), when (darknessThreshold) { 120 -> 0; 165 -> 1; else -> 2 }) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
             }
         }.show()
     }
 
-    private fun chooseSetting(title: String, choices: Array<String>, apply: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(choices, -1) { dialog, which ->
+    private fun chooseSetting(title: String, choices: Array<String>, selected: Int, apply: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(choices, selected) { dialog, which ->
             apply(which)
             settingsSummary.text = printSettingsText()
             dialog.dismiss()
@@ -358,12 +360,14 @@ class MainActivity : ComponentActivity() {
                     socket.soTimeout = 30000
                     val output = BufferedOutputStream(socket.getOutputStream(), 256 * 1024)
                     output.write(byteArrayOf(0x1b, 0x45))
-                    output.write(("\u001b&l" + copies + "X").toByteArray(Charsets.US_ASCII))
+                    output.write(("\u001b&l" + (if (collateCopies) 1 else copies) + "X").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + duplexMode + "S").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + paperSource + "H").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + mediaType + "M").toByteArray(Charsets.US_ASCII))
                     output.flush()
                     var totalPagesSent = 0
+                    val softwarePasses = if (collateCopies) copies else 1
+                    for (copyIndex in 0 until softwarePasses) {
                     jobs.forEachIndexed { fileIndex, uri ->
                         val name = queryName(uri)
                         val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
@@ -409,9 +413,10 @@ class MainActivity : ComponentActivity() {
                             error("نوع الملف غير مدعوم: $name")
                         }
                     }
+                    }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
-                    runOnUiThread { status.text = "اكتمل إرسال ${totalPagesSent} صفحة من ${jobs.size} ملف إلى الطابعة." }
+                    runOnUiThread { status.text = "اكتمل إرسال ${totalPagesSent} صفحة-نسخة إلى الطابعة." }
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "توقفت الطباعة: ${e.message ?: "تحقق من الاتصال"}" }
