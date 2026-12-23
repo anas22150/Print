@@ -452,14 +452,22 @@ class MainActivity : ComponentActivity() {
         val width = bitmap.width
         val height = bitmap.height
         fun command(value: String) { output.write(value.toByteArray(Charsets.US_ASCII)) }
-        command("\u001b&l26A")
-        command("\u001b&l0O")
-        command("\u001b*t300R")
-        command("\u001b*r0F")
+        // Define a clean A4 page and explicitly place raster output at the
+        // logical page origin. PCL's default text top margin is 1/2 inch;
+        // leaving the cursor there while sending a full-height raster can
+        // push the bottom of the image beyond the page and clip it.
+        command("\u001b&l26A") // A4
+        command("\u001b&l0O")  // Portrait
+        command("\u001b&l0E")  // Top margin = 0 lines
+        command("\u001b&u300D") // PCL coordinate units = 300/inch
+        command("\u001b*p0X")  // Absolute horizontal position = 0
+        command("\u001b*p0Y")  // Absolute vertical position = 0
+        command("\u001b*t300R") // Raster resolution = 300 dpi
+        command("\u001b*r0F")   // Raster presentation mode
         command("\u001b*r${width}S")
         command("\u001b*r${height}T")
-        command("\u001b*r1A")
-        command("\u001b*b0M")
+        command("\u001b*r0A")  // Start at left-most printable position
+        command("\u001b*b0M")  // Unencoded raster rows
         val pixels = IntArray(width)
         val row = ByteArray((width + 7) / 8)
         for (y in 0 until height) {
