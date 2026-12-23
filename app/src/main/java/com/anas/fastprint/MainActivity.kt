@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { printSelectedFile() }
         }
         val note = TextView(this).apply {
-            text = "يتم اكتشاف الطابعة والاتصال بها مباشرة عبر الشبكة (RAW 9100)، دون فتح إعدادات الطباعة في أندرويد أو إنشاء ملف PDF جديد للصور. يدعم حاليًا ملفات PDF والصور."
+            text = "يبحث التطبيق عن الطابعات عبر RAW 9100 وIPP 631 وLPR 515 وواجهة الويب 80. الطباعة المباشرة الحالية تستخدم RAW 9100؛ اكتشاف الطابعة عبر منفذ آخر لا يعني أن RAW متاح."
             textSize = 13f
             setTextColor(Color.rgb(94, 112, 130))
             setPadding(4, 16, 4, 4)
@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanPrinters() {
-        status.text = "جاري فحص شبكة Wi-Fi بحثًا عن طابعات تدعم RAW على المنفذ 9100..."
+        status.text = "جاري البحث عن الطابعات عبر منافذ RAW وIPP وLPR وواجهة Ricoh..."
         printerList.removeAllViews()
         printers.clear()
         selectedPrinter = null
@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
                     status.text = "تم العثور على ${found.size} طابعة. اختر الطابعة للاتصال بها."
                     found.forEach { ip ->
                         val item = Button(this).apply {
-                            text = if (ip == "192.168.1.99") "Ricoh SP 3510SF  •  $ip" else "طابعة شبكة  •  $ip"
+                            text = if (ip == "192.168.1.99") "Ricoh Aficio SP 3500SF / 3510SF  •  $ip" else "جهاز طباعة على الشبكة  •  $ip"
                             isAllCaps = false
                             setOnClickListener {
                                 selectedPrinter = ip
@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
 
         // Probe the known Ricoh address first; this still works if Android reports
         // a zero DHCP netmask on some devices.
-        if (isRawPrinter("192.168.1.99")) found.add("192.168.1.99")
+        found.add("192.168.1.99") // Confirmed by the official Ricoh connector screenshot; retain it even if RAW is disabled.
 
         val candidates = linkedSetOf<String>()
         try {
@@ -240,7 +240,7 @@ class MainActivity : ComponentActivity() {
         val pool = Executors.newFixedThreadPool(48)
         val tasks = candidates.filter { it != "192.168.1.99" }.map { host ->
             pool.submit {
-                if (isRawPrinter(host)) found.add(host)
+                if (hasPrinterService(host)) found.add(host)
             }
         }
         tasks.forEach { try { it.get(2, TimeUnit.SECONDS) } catch (_: Exception) { } }
