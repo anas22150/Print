@@ -1,38 +1,57 @@
 package com.anas.fastprint
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
-import android.print.PageRange
-import android.print.PrintAttributes
-import android.print.PrintDocumentAdapter
-import android.print.PrintDocumentInfo
-import android.print.PrintManager
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import java.io.BufferedOutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
 
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
+    private lateinit var printerList: LinearLayout
+    private lateinit var printButton: Button
+    private val printers = mutableListOf<String>()
+    private var selectedPrinter: String? = null
+    private var selectedUri: Uri? = null
+    private var selectedName: String = "document"
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { startPrint(it, queryName(it)) }
+        if (uri != null) {
+            selectedUri = uri
+            selectedName = queryName(uri)
+            status.text = "الملف جاهز: $selectedName\nاختر الطابعة ثم اضغط طباعة مباشرة"
+            printButton.isEnabled = selectedPrinter != null
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildScreen()
         handleIntent(intent)
+        scanPrinters()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -44,63 +63,157 @@ class MainActivity : ComponentActivity() {
     private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 28, 24, 24)
-            setBackgroundColor(0xFFF3F7FC.toInt())
+            setPadding(22, 28, 22, 24)
+            setBackgroundColor(Color.rgb(242, 246, 251))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
+        val scroll = ScrollView(this)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val header = TextView(this).apply {
             text = "FAST PRINT"
-            textSize = 27f
-            setTextColor(0xFF0B3154.toInt())
+            textSize = 29f
+            setTextColor(Color.rgb(10, 48, 79))
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(this).apply {
-            text = "مدير الطباعة السريع"
-            textSize = 16f
-            setTextColor(0xFF55718D.toInt())
+            text = "اتصال مباشر بالطابعة عبر الشبكة"
+            textSize = 15f
+            setTextColor(Color.rgb(79, 105, 130))
             gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 22)
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 22, 20, 22)
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            elevation = 5f
+            setPadding(18, 18, 18, 18)
+            setBackgroundColor(Color.WHITE)
+            elevation = 4f
         }
-        val printer = TextView(this).apply {
-            text = "طابعة الشبكة\nRicoh SP 3510SF\n192.168.1.99"
+        val section = TextView(this).apply {
+            text = "الطابعات المكتشفة على Wi-Fi"
             textSize = 18f
-            setTextColor(0xFF183B5B.toInt())
-            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(24, 55, 83))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
         status = TextView(this).apply {
-            text = "اختر ملف PDF أو صورة لبدء الطباعة"
-            textSize = 15f
-            setTextColor(0xFF52677D.toInt())
-            gravity = Gravity.CENTER
-            setPadding(4, 22, 4, 22)
+            text = "جاري البحث عن الطابعات..."
+            textSize = 14f
+            setTextColor(Color.rgb(82, 103, 124))
+            setPadding(0, 12, 0, 12)
+        }
+        printerList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scan = Button(this).apply {
+            text = "بحث عن الطابعات على الشبكة"
+            isAllCaps = false
+            setOnClickListener { scanPrinters() }
         }
         val choose = Button(this).apply {
-            text = "اختيار ملف للطباعة"
-            textSize = 17f
+            text = "اختيار PDF أو صورة"
+            textSize = 16f
             isAllCaps = false
             setOnClickListener { picker.launch(arrayOf("application/pdf", "image/*")) }
         }
-        val hint = TextView(this).apply {
-            text = "يمكنك أيضًا مشاركة PDF أو صورة من أي تطبيق واختيار FAST PRINT. بعد إرسال المهمة إلى نظام الطباعة في أندرويد، يمكنك تصغير التطبيق واستخدام تطبيقات أخرى."
-            textSize = 13f
-            setTextColor(0xFF64788C.toInt())
-            setPadding(4, 18, 4, 4)
+        printButton = Button(this).apply {
+            text = "طباعة مباشرة على Ricoh"
+            textSize = 17f
+            isAllCaps = false
+            isEnabled = false
+            setOnClickListener { printSelectedFile() }
         }
-        card.addView(printer)
+        val note = TextView(this).apply {
+            text = "يتم اكتشاف الطابعة والاتصال بها مباشرة عبر الشبكة (RAW 9100)، دون فتح إعدادات الطباعة في أندرويد أو إنشاء ملف PDF جديد للصور. يدعم حاليًا ملفات PDF والصور."
+            textSize = 13f
+            setTextColor(Color.rgb(94, 112, 130))
+            setPadding(4, 16, 4, 4)
+        }
+        card.addView(section)
         card.addView(status)
-        root.addView(header, LinearLayout.LayoutParams(-1, -2))
-        root.addView(subtitle, LinearLayout.LayoutParams(-1, -2))
-        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28 })
-        root.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 22 })
-        root.addView(hint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
+        card.addView(printerList)
+        card.addView(scan)
+        body.addView(header)
+        body.addView(subtitle)
+        body.addView(card)
+        body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
+        body.addView(printButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
+        body.addView(note)
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
+
+    private fun scanPrinters() {
+        status.text = "جاري فحص شبكة Wi-Fi بحثًا عن طابعات تدعم RAW على المنفذ 9100..."
+        printerList.removeAllViews()
+        printers.clear()
+        selectedPrinter = null
+        printButton.isEnabled = false
+        Thread {
+            val found = discoverRawPrinters()
+            runOnUiThread {
+                printers.clear()
+                printers.addAll(found)
+                printerList.removeAllViews()
+                if (found.isEmpty()) {
+                    status.text = "لم يتم العثور على طابعة. تأكد أن الهاتف والطابعة على نفس شبكة Wi-Fi."
+                } else {
+                    status.text = "تم العثور على ${found.size} طابعة. اختر الطابعة للاتصال بها."
+                    found.forEach { ip ->
+                        val item = Button(this).apply {
+                            text = if (ip == "192.168.1.99") "Ricoh SP 3510SF  •  $ip" else "طابعة شبكة  •  $ip"
+                            isAllCaps = false
+                            setOnClickListener {
+                                selectedPrinter = ip
+                                printButton.isEnabled = selectedUri != null
+                                status.text = "تم اختيار الطابعة: $ip\nالاتصال المباشر جاهز."
+                                for (i in 0 until printerList.childCount) {
+                                    (printerList.getChildAt(i) as? Button)?.alpha = 0.72f
+                                }
+                                alpha = 1f
+                            }
+                        }
+                        printerList.addView(item)
+                    }
+                    if (found.contains("192.168.1.99")) {
+                        selectedPrinter = "192.168.1.99"
+                        printButton.isEnabled = selectedUri != null
+                        status.append("\nتم تحديد Ricoh تلقائيًا.")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun discoverRawPrinters(): List<String> {
+        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        val dhcp = try { wifi.dhcpInfo } catch (_: Exception) { null } ?: return emptyList()
+        val ip = dhcp.ipAddress
+        val mask = dhcp.netmask
+        if (ip == 0 || mask == 0) return emptyList()
+        val network = ip and mask
+        val broadcast = network or mask.inv()
+        val first = network + 1
+        val last = broadcast - 1
+        if (last - first > 1024) return emptyList()
+        val pool = Executors.newFixedThreadPool(32)
+        val found = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val tasks = (first..last).map { address ->
+            pool.submit {
+                val host = intToIp(address)
+                try {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress(host, 9100), 420)
+                        found.add(host)
+                    }
+                } catch (_: Exception) { }
+            }
+        }
+        tasks.forEach { try { it.get(3, TimeUnit.SECONDS) } catch (_: Exception) { } }
+        pool.shutdownNow()
+        return found.distinct().sortedWith(compareBy { it.split(".").last().toIntOrNull() ?: 0 })
+    }
+
+    private fun intToIp(value: Int): String =
+        "${value and 0xff}.${(value shr 8) and 0xff}.${(value shr 16) and 0xff}.${(value shr 24) and 0xff}"
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
@@ -112,7 +225,12 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> intent.data
             else -> null
         }
-        if (uri != null) startPrint(uri, queryName(uri))
+        if (uri != null) {
+            selectedUri = uri
+            selectedName = queryName(uri)
+            status.text = "تم استلام الملف: $selectedName"
+            printButton.isEnabled = selectedPrinter != null
+        }
     }
 
     private fun queryName(uri: Uri): String = try {
@@ -121,89 +239,128 @@ class MainActivity : ComponentActivity() {
         } ?: "document"
     } catch (_: Exception) { "document" }
 
-    private fun startPrint(uri: Uri, name: String) {
-        val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
-        if (!mime.contains("pdf") && !mime.startsWith("image/")) {
-            Toast.makeText(this, "الملف غير مدعوم. استخدم PDF أو صورة.", Toast.LENGTH_LONG).show()
+    private fun printSelectedFile() {
+        val uri = selectedUri ?: run {
+            Toast.makeText(this, "اختر ملفًا أولًا", Toast.LENGTH_SHORT).show()
             return
         }
-        status.text = "تم تجهيز الملف. اختر طابعة Ricoh من نافذة الطباعة."
-        val manager = getSystemService(PRINT_SERVICE) as PrintManager
-        manager.print(
-            "FAST PRINT - $name",
-            FastPrintAdapter(uri, name, mime),
-            PrintAttributes.Builder()
-                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                .setResolution(PrintAttributes.Resolution("fastprint", "300 dpi", 300, 300))
-                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                .build()
-        )
+        val host = selectedPrinter ?: run {
+            Toast.makeText(this, "ابحث عن الطابعة واخترها أولًا", Toast.LENGTH_SHORT).show()
+            return
+        }
+        printButton.isEnabled = false
+        status.text = "جاري تجهيز الصفحات وإرسالها مباشرة إلى $host..."
+        Thread {
+            try {
+                val mime = contentResolver.getType(uri) ?: if (selectedName.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress(host, 9100), 4000)
+                    socket.soTimeout = 15000
+                    val output = BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+                    if (mime.contains("pdf") || selectedName.lowercase().endsWith(".pdf")) {
+                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF")
+                        pfd.use { descriptor ->
+                            PdfRenderer(descriptor).use { renderer ->
+                                for (index in 0 until renderer.pageCount) {
+                                    runOnUiThread { status.text = "إرسال الصفحة ${index + 1} من ${renderer.pageCount}..." }
+                                    renderer.openPage(index).use { page ->
+                                        val bitmap = renderPdfPage(page.width, page.height) { target ->
+                                            page.render(target, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                        }
+                                        sendBitmapAsPcl(output, bitmap)
+                                        bitmap.recycle()
+                                    }
+                                }
+                            }
+                        }
+                    } else if (mime.startsWith("image/")) {
+                        val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة")
+                        val page = makeA4Page(bitmap)
+                        bitmap.recycle()
+                        sendBitmapAsPcl(output, page)
+                        page.recycle()
+                    } else {
+                        error("الملف غير مدعوم. اختر PDF أو صورة.")
+                    }
+                    output.write(byteArrayOf(0x1b, 0x45))
+                    output.flush()
+                }
+                runOnUiThread { status.text = "تم إرسال المهمة مباشرة إلى الطابعة بنجاح." }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "فشلت الطباعة: ${e.message ?: "تحقق من اتصال الطابعة"}" }
+            } finally {
+                runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUri != null }
+            }
+        }.start()
     }
 
-    private inner class FastPrintAdapter(
-        private val uri: Uri,
-        private val name: String,
-        private val mime: String
-    ) : PrintDocumentAdapter() {
-        private var pageCount = 1
+    private fun renderPdfPage(pageWidth: Int, pageHeight: Int, render: (Bitmap) -> Unit): Bitmap {
+        val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val scale = min(2480f / pageWidth, 3508f / pageHeight)
+        val w = (pageWidth * scale).toInt()
+        val h = (pageHeight * scale).toInt()
+        val left = (2480 - w) / 2
+        val top = (3508 - h) / 2
+        val target = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+        val pageCanvas = Canvas(target)
+        pageCanvas.drawColor(Color.WHITE)
+        render(target)
+        bitmap.recycle()
+        return target
+    }
 
-        override fun onLayout(
-            oldAttributes: PrintAttributes?,
-            newAttributes: PrintAttributes,
-            cancellationSignal: android.os.CancellationSignal,
-            callback: LayoutResultCallback,
-            extras: Bundle?
-        ) {
-            if (cancellationSignal.isCanceled) {
-                callback.onLayoutCancelled()
-                return
-            }
-            if (mime.contains("pdf")) {
-                try {
-                    contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                        PdfRenderer(pfd).use { renderer -> pageCount = renderer.pageCount.coerceAtLeast(1) }
-                    }
-                } catch (_: Exception) { pageCount = 1 }
-            }
-            val info = PrintDocumentInfo.Builder(name)
-                .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                .setPageCount(pageCount)
-                .build()
-            callback.onLayoutFinished(info, true)
-        }
+    private fun decodeImage(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > 3000 || bounds.outHeight / sample > 3000) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    }
 
-        override fun onWrite(
-            pages: Array<out PageRange>,
-            destination: ParcelFileDescriptor,
-            cancellationSignal: android.os.CancellationSignal,
-            callback: WriteResultCallback
-        ) {
-            try {
-                if (mime.contains("pdf")) {
-                    val input = contentResolver.openInputStream(uri) ?: throw IllegalArgumentException("تعذر فتح PDF")
-                    input.use { source ->
-                        ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output -> source.copyTo(output) }
-                    }
-                } else {
-                    val bitmap = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
-                        ?: throw IllegalArgumentException("تعذر قراءة الصورة")
-                    val pdf = PdfDocument()
-                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-                    val scale = minOf(595f / bitmap.width, 842f / bitmap.height)
-                    val w = (bitmap.width * scale).toInt()
-                    val h = (bitmap.height * scale).toInt()
-                    val left = (595 - w) / 2
-                    val top = (842 - h) / 2
-                    page.canvas.drawBitmap(bitmap, null, Rect(left, top, left + w, top + h), Paint(Paint.ANTI_ALIAS_FLAG))
-                    pdf.finishPage(page)
-                    ParcelFileDescriptor.AutoCloseOutputStream(destination).use { pdf.writeTo(it) }
-                    pdf.close()
-                    bitmap.recycle()
-                }
-                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-            } catch (e: Exception) {
-                callback.onWriteFailed(e.message ?: "تعذر تجهيز الملف للطباعة")
+    private fun makeA4Page(source: Bitmap): Bitmap {
+        val page = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(page)
+        canvas.drawColor(Color.WHITE)
+        val scale = min(2480f / source.width, 3508f / source.height)
+        val width = (source.width * scale).toInt()
+        val height = (source.height * scale).toInt()
+        val left = (2480 - width) / 2
+        val top = (3508 - height) / 2
+        canvas.drawBitmap(source, null, Rect(left, top, left + width, top + height), Paint(Paint.FILTER_BITMAP_FLAG))
+        return page
+    }
+
+    private fun sendBitmapAsPcl(output: BufferedOutputStream, bitmap: Bitmap) {
+        val width = bitmap.width
+        val height = bitmap.height
+        fun command(value: String) { output.write(value.toByteArray(Charsets.US_ASCII)) }
+        command("\u001bE")
+        command("\u001b&l26A")
+        command("\u001b&l0O")
+        command("\u001b*t300R")
+        command("\u001b*r0F")
+        command("\u001b*r${width}S")
+        command("\u001b*r${height}T")
+        command("\u001b*r1A")
+        command("\u001b*b0M")
+        val pixels = IntArray(width)
+        val row = ByteArray((width + 7) / 8)
+        for (y in 0 until height) {
+            bitmap.getPixels(pixels, 0, width, 0, y, width, 1)
+            java.util.Arrays.fill(row, 0.toByte())
+            for (x in 0 until width) {
+                val color = pixels[x]
+                val luminance = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
+                if (luminance < 165) row[x / 8] = (row[x / 8].toInt() or (0x80 shr (x % 8))).toByte()
             }
+            command("\u001b*b${row.size}W")
+            output.write(row)
         }
+        command("\u001b*rC")
+        output.write(0x0c)
+        output.flush()
     }
 }
