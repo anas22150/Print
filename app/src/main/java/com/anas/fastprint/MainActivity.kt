@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.Gravity
@@ -154,7 +155,7 @@ class MainActivity : ComponentActivity() {
                 printers.addAll(found)
                 printerList.removeAllViews()
                 if (found.isEmpty()) {
-                    status.text = "لم يتم العثور على طابعة. تأكد أن الهاتف والطابعة على نفس شبكة Wi-Fi."
+                    status.text = "لم يظهر جهاز يستجيب على منفذ الطباعة 9100. تأكد من عنوان الطابعة وتفعيل RAW، أو جرّب إدخال عنوانها يدويًا لاحقًا."
                 } else {
                     status.text = "تم العثور على ${found.size} طابعة. اختر الطابعة للاتصال بها."
                     found.forEach { ip ->
@@ -184,32 +185,78 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun discoverRawPrinters(): List<String> {
-        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-        val dhcp = try { wifi.dhcpInfo } catch (_: Exception) { null } ?: return emptyList()
-        val ip = dhcp.ipAddress
-        val mask = dhcp.netmask
-        if (ip == 0 || mask == 0) return emptyList()
-        val network = ip and mask
-        val broadcast = network or mask.inv()
-        val first = network + 1
-        val last = broadcast - 1
-        if (last - first > 1024) return emptyList()
-        val pool = Executors.newFixedThreadPool(32)
         val found = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val tasks = (first..last).map { address ->
-            pool.submit {
-                val host = intToIp(address)
-                try {
-                    Socket().use { socket ->
-                        socket.connect(InetSocketAddress(host, 9100), 420)
-                        found.add(host)
+
+        // Probe the known Ricoh address first; this still works if Android reports
+        // a zero DHCP netmask on some devices.
+        if (isRawPrinter("192.168.1.99")) found.add("192.168.1.99")
+
+        val candidates = linkedSetOf<String>()
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork
+            val links = if (network != null) cm.getLinkProperties(network) else null
+            links?.linkAddresses?.forEach { link ->
+                val address = link.address
+                if (address is Inet4Address && !address.isLoopbackAddress) {
+                    val ipBytes = address.address
+                    val ipInt = (ipBytes[0].toInt() and 255) or
+                        ((ipBytes[1].toInt() and 255) shl 8) or
+                        ((ipBytes[2].toInt() and 255) shl 16) or
+                        ((ipBytes[3].toInt() and 255) shl 24)
+                    val prefix = link.prefixLength.coerceIn(16, 30)
+                    val mask = (-1 shl prefix)
+                    val networkInt = ipInt and mask
+                    val broadcastInt = networkInt or mask.inv()
+                    val first = networkInt + 1
+                    val last = broadcastInt - 1
+                    if (last - first <= 1022) {
+                        for (candidate in first..last) candidates.add(intToIp(candidate))
                     }
-                } catch (_: Exception) { }
+                }
+            }
+        } catch (_: Exception) { }
+
+        // Fallback for Android builds where LinkProperties is unavailable.
+        if (candidates.isEmpty()) {
+            try {
+                val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+                val dhcp = wifi.dhcpInfo
+                val ip = dhcp.ipAddress
+                var mask = dhcp.netmask
+                if (mask == 0 && ip != 0) mask = 0x00FFFFFF
+                if (ip != 0 && mask != 0) {
+                    val networkInt = ip and mask
+                    val broadcastInt = networkInt or mask.inv()
+                    if (broadcastInt - networkInt <= 1023) {
+                        for (candidate in (networkInt + 1) until broadcastInt) {
+                            candidates.add(intToIp(candidate))
+                        }
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+
+        val pool = Executors.newFixedThreadPool(48)
+        val tasks = candidates.filter { it != "192.168.1.99" }.map { host ->
+            pool.submit {
+                if (isRawPrinter(host)) found.add(host)
             }
         }
-        tasks.forEach { try { it.get(3, TimeUnit.SECONDS) } catch (_: Exception) { } }
+        tasks.forEach { try { it.get(2, TimeUnit.SECONDS) } catch (_: Exception) { } }
         pool.shutdownNow()
         return found.distinct().sortedWith(compareBy { it.split(".").last().toIntOrNull() ?: 0 })
+    }
+
+    private fun isRawPrinter(host: String): Boolean {
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, 9100), 1200)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun intToIp(value: Int): String =
