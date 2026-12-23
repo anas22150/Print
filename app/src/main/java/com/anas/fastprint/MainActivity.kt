@@ -248,15 +248,17 @@ class MainActivity : ComponentActivity() {
         return found.distinct().sortedWith(compareBy { it.split(".").last().toIntOrNull() ?: 0 })
     }
 
-    private fun isRawPrinter(host: String): Boolean {
-        return try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, 9100), 1200)
-                true
-            }
-        } catch (_: Exception) {
-            false
+    private fun hasPrinterService(host: String): Boolean {
+        // Discover printers through common RAW, IPP, LPR and web-monitor ports.
+        for (port in intArrayOf(9100, 631, 515, 80)) {
+            try {
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress(host, port), 650)
+                    return true
+                }
+            } catch (_: Exception) { }
         }
+        return false
     }
 
     private fun intToIp(value: Int): String =
