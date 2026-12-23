@@ -264,9 +264,19 @@ class MainActivity : ComponentActivity() {
                                 for (index in 0 until renderer.pageCount) {
                                     runOnUiThread { status.text = "إرسال الصفحة ${index + 1} من ${renderer.pageCount}..." }
                                     renderer.openPage(index).use { page ->
-                                        val bitmap = renderPdfPage(page.width, page.height) { target ->
-                                            page.render(target, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                        }
+                                        val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+                                        Canvas(bitmap).drawColor(Color.WHITE)
+                                        val scale = min(2480f / page.width, 3508f / page.height)
+                                        val renderWidth = (page.width * scale).toInt()
+                                        val renderHeight = (page.height * scale).toInt()
+                                        val left = (2480 - renderWidth) / 2
+                                        val top = (3508 - renderHeight) / 2
+                                        page.render(
+                                            bitmap,
+                                            Rect(left, top, left + renderWidth, top + renderHeight),
+                                            null,
+                                            PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                                        )
                                         sendBitmapAsPcl(output, bitmap)
                                         bitmap.recycle()
                                     }
@@ -292,23 +302,6 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUri != null }
             }
         }.start()
-    }
-
-    private fun renderPdfPage(pageWidth: Int, pageHeight: Int, render: (Bitmap) -> Unit): Bitmap {
-        val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
-        val scale = min(2480f / pageWidth, 3508f / pageHeight)
-        val w = (pageWidth * scale).toInt()
-        val h = (pageHeight * scale).toInt()
-        val left = (2480 - w) / 2
-        val top = (3508 - h) / 2
-        val target = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
-        val pageCanvas = Canvas(target)
-        pageCanvas.drawColor(Color.WHITE)
-        render(target)
-        bitmap.recycle()
-        return target
     }
 
     private fun decodeImage(uri: Uri): Bitmap? {
