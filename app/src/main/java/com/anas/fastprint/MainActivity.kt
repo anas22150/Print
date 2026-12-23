@@ -382,11 +382,16 @@ class MainActivity : ComponentActivity() {
                                             val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
                                             try {
                                                 Canvas(bitmap).drawColor(Color.WHITE)
-                                                val scale = min(2480f / page.width, 3508f / page.height)
+                                                // Keep all document content inside a conservative safe area.
+                                                // Ricoh SP 3510SF has an approximately 4.2 mm unprintable edge.
+                                                val margin = 90
+                                                val safeWidth = 2480 - margin * 2
+                                                val safeHeight = 3508 - margin * 2
+                                                val scale = min(safeWidth.toFloat() / page.width, safeHeight.toFloat() / page.height)
                                                 val renderWidth = (page.width * scale).toInt()
                                                 val renderHeight = (page.height * scale).toInt()
-                                                val left = (2480 - renderWidth) / 2
-                                                val top = (3508 - renderHeight) / 2
+                                                val left = margin + (safeWidth - renderWidth) / 2
+                                                val top = margin + (safeHeight - renderHeight) / 2
                                                 page.render(bitmap, Rect(left, top, left + renderWidth, top + renderHeight), null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                                 sendBitmapAsPcl(output, bitmap, darknessThreshold)
                                                 output.flush()
@@ -439,11 +444,15 @@ class MainActivity : ComponentActivity() {
         val page = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(page)
         canvas.drawColor(Color.WHITE)
-        val scale = min(2480f / source.width, 3508f / source.height)
+        // Match the PDF safe-area margins so image edges are not clipped by the printer.
+        val margin = 90
+        val safeWidth = 2480 - margin * 2
+        val safeHeight = 3508 - margin * 2
+        val scale = min(safeWidth.toFloat() / source.width, safeHeight.toFloat() / source.height)
         val width = (source.width * scale).toInt()
         val height = (source.height * scale).toInt()
-        val left = (2480 - width) / 2
-        val top = (3508 - height) / 2
+        val left = margin + (safeWidth - width) / 2
+        val top = margin + (safeHeight - height) / 2
         canvas.drawBitmap(source, null, Rect(left, top, left + width, top + height), Paint(Paint.FILTER_BITMAP_FLAG))
         return page
     }
