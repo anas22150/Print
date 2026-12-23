@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.app.AlertDialog
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,6 +36,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var printerList: LinearLayout
     private lateinit var printButton: Button
+    private lateinit var settingsSummary: TextView
+    private var duplexMode = 0
+    private var copies = 1
+    private var paperSource = 0
+    private var mediaType = 0
+    private var darknessThreshold = 165
     private val printers = mutableListOf<String>()
     private var selectedPrinter: String? = null
     private var selectedUri: Uri? = null
@@ -114,6 +121,17 @@ class MainActivity : ComponentActivity() {
             isAllCaps = false
             setOnClickListener { picker.launch(arrayOf("application/pdf", "image/*")) }
         }
+        val settingsButton = Button(this).apply {
+            text = "إعدادات الطباعة"
+            isAllCaps = false
+            setOnClickListener { showPrintSettings() }
+        }
+        settingsSummary = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(65, 85, 105))
+            setPadding(8, 4, 8, 8)
+            text = printSettingsText()
+        }
         printButton = Button(this).apply {
             text = "طباعة مباشرة على Ricoh"
             textSize = 17f
@@ -135,11 +153,42 @@ class MainActivity : ComponentActivity() {
         body.addView(subtitle)
         body.addView(card)
         body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
+        body.addView(settingsButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
+        body.addView(settingsSummary)
         body.addView(printButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(note)
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    private fun printSettingsText(): String {
+        val duplex = when (duplexMode) { 1 -> "وجهين - الحافة الطويلة"; 2 -> "وجهين - الحافة القصيرة"; else -> "وجه واحد" }
+        val source = if (paperSource == 4) "الدرج 1" else "تلقائي"
+        val media = when (mediaType) { 4 -> "ورق ثقيل"; 6 -> "كرتون"; 7 -> "ورق ترويسة"; 8 -> "ظروف"; 9 -> "ورق خشن"; else -> "ورق عادي" }
+        val darkness = when (darknessThreshold) { 120 -> "فاتح"; 165 -> "متوسط"; else -> "داكن" }
+        return "النسخ: $copies | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness"
+    }
+
+    private fun showPrintSettings() {
+        val options = arrayOf("الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة")
+        AlertDialog.Builder(this).setTitle("إعدادات الطباعة").setItems(options) { _, which ->
+            when (which) {
+                0 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة")) { duplexMode = it }
+                1 -> chooseSetting("عدد النسخ", (1..20).map { "$it نسخة" }.toTypedArray()) { copies = it + 1 }
+                2 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1")) { paperSource = if (it == 1) 4 else 0 }
+                3 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن")) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
+                4 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن")) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
+            }
+        }.show()
+    }
+
+    private fun chooseSetting(title: String, choices: Array<String>, apply: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(choices, -1) { dialog, which ->
+            apply(which)
+            settingsSummary.text = printSettingsText()
+            dialog.dismiss()
+        }.setNegativeButton("إلغاء", null).show()
     }
 
     private fun scanPrinters() {
@@ -306,6 +355,12 @@ class MainActivity : ComponentActivity() {
                     socket.connect(InetSocketAddress(host, 9100), 4000)
                     socket.soTimeout = 15000
                     val output = BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+                    output.write(byteArrayOf(0x1b, 0x45))
+                    output.write(("\u001b&l" + copies + "X").toByteArray(Charsets.US_ASCII))
+                    output.write(("\u001b&l" + duplexMode + "S").toByteArray(Charsets.US_ASCII))
+                    output.write(("\u001b&l" + paperSource + "H").toByteArray(Charsets.US_ASCII))
+                    output.write(("\u001b&l" + mediaType + "M").toByteArray(Charsets.US_ASCII))
+                    output.flush()
                     if (mime.contains("pdf") || selectedName.lowercase().endsWith(".pdf")) {
                         val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF")
                         pfd.use { descriptor ->
@@ -326,7 +381,7 @@ class MainActivity : ComponentActivity() {
                                             null,
                                             PdfRenderer.Page.RENDER_MODE_FOR_PRINT
                                         )
-                                        sendBitmapAsPcl(output, bitmap)
+                                        sendBitmapAsPcl(output, bitmap, darknessThreshold)
                                         bitmap.recycle()
                                     }
                                 }
@@ -336,7 +391,7 @@ class MainActivity : ComponentActivity() {
                         val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة")
                         val page = makeA4Page(bitmap)
                         bitmap.recycle()
-                        sendBitmapAsPcl(output, page)
+                        sendBitmapAsPcl(output, page, darknessThreshold)
                         page.recycle()
                     } else {
                         error("الملف غير مدعوم. اختر PDF أو صورة.")
@@ -375,11 +430,10 @@ class MainActivity : ComponentActivity() {
         return page
     }
 
-    private fun sendBitmapAsPcl(output: BufferedOutputStream, bitmap: Bitmap) {
+    private fun sendBitmapAsPcl(output: BufferedOutputStream, bitmap: Bitmap, threshold: Int) {
         val width = bitmap.width
         val height = bitmap.height
         fun command(value: String) { output.write(value.toByteArray(Charsets.US_ASCII)) }
-        command("\u001bE")
         command("\u001b&l26A")
         command("\u001b&l0O")
         command("\u001b*t300R")
@@ -396,7 +450,7 @@ class MainActivity : ComponentActivity() {
             for (x in 0 until width) {
                 val color = pixels[x]
                 val luminance = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-                if (luminance < 165) row[x / 8] = (row[x / 8].toInt() or (0x80 shr (x % 8))).toByte()
+                if (luminance < threshold) row[x / 8] = (row[x / 8].toInt() or (0x80 shr (x % 8))).toByte()
             }
             command("\u001b*b${row.size}W")
             output.write(row)
