@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
         if (uris.isNotEmpty()) {
             selectedUris.clear()
             selectedUris.addAll(uris)
-            selectedName = if (uris.size == 1) queryName(uris.first()) else "\${uris.size} ملفات / صور"
+            selectedName = if (uris.size == 1) queryName(uris.first()) else "${uris.size} ملفات / صور"
             status.text = "تم اختيار $selectedName\nسيتم طباعة كل الصور وكل صفحات ملفات PDF بالترتيب."
             printButton.isEnabled = selectedPrinter != null
         }
@@ -350,7 +350,7 @@ class MainActivity : ComponentActivity() {
         }
         val jobs = selectedUris.toList()
         printButton.isEnabled = false
-        status.text = "جاري تجهيز \${jobs.size} ملف وإرسال جميع الصفحات إلى $host..."
+        status.text = "جاري تجهيز ${jobs.size} ملف وإرسال جميع الصفحات إلى $host..."
         Thread {
             try {
                 Socket().use { socket ->
@@ -373,7 +373,7 @@ class MainActivity : ComponentActivity() {
                                 PdfRenderer(descriptor).use { renderer ->
                                     if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
                                     for (index in 0 until renderer.pageCount) {
-                                        runOnUiThread { status.text = "ملف \${fileIndex + 1}/\${jobs.size}: $name\nإرسال الصفحة \${index + 1} من \${renderer.pageCount}..." }
+                                        runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: $name\nإرسال الصفحة ${index + 1} من ${renderer.pageCount}..." }
                                         renderer.openPage(index).use { page ->
                                             val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
                                             try {
@@ -395,7 +395,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         } else if (mime.startsWith("image/")) {
-                            runOnUiThread { status.text = "ملف \${fileIndex + 1}/\${jobs.size}: تجهيز الصورة $name..." }
+                            runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: تجهيز الصورة $name..." }
                             val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة: $name")
                             val page = try { makeA4Page(bitmap) } finally { bitmap.recycle() }
                             try {
@@ -411,10 +411,10 @@ class MainActivity : ComponentActivity() {
                     }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
-                    runOnUiThread { status.text = "اكتمل إرسال \${totalPagesSent} صفحة من \${jobs.size} ملف إلى الطابعة." }
+                    runOnUiThread { status.text = "اكتمل إرسال ${totalPagesSent} صفحة من ${jobs.size} ملف إلى الطابعة." }
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "توقفت الطباعة: \${e.message ?: "تحقق من الاتصال"}" }
+                runOnUiThread { status.text = "توقفت الطباعة: ${e.message ?: "تحقق من الاتصال"}" }
             } finally {
                 runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUris.isNotEmpty() }
             }
