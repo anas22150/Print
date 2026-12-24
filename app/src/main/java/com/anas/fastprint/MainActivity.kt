@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.net.ConnectivityManager
@@ -15,8 +16,10 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.app.AlertDialog
 import android.widget.LinearLayout
+import android.text.InputType
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -47,14 +50,17 @@ class MainActivity : ComponentActivity() {
     private val printers = mutableListOf<String>()
     private var selectedPrinter: String? = null
     private val selectedUris = mutableListOf<Uri>()
+    private val pdfPageRanges = mutableMapOf<String, IntRange>()
     private var selectedName: String = "document"
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             selectedUris.clear()
             selectedUris.addAll(uris)
+            pdfPageRanges.clear()
             selectedName = if (uris.size == 1) queryName(uris.first()) else "${uris.size} ملفات / صور"
-            status.text = "تم اختيار $selectedName\nسيتم طباعة كل الصور وكل صفحات ملفات PDF بالترتيب."
-            printButton.isEnabled = selectedPrinter != null
+            status.text = "تم اختيار $selectedName"
+            printButton.isEnabled = false
+            configurePdfRanges(uris, 0)
         }
     }
 
@@ -81,14 +87,14 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val header = TextView(this).apply {
-            text = "FAST PRINT"
-            textSize = 29f
-            setTextColor(Color.rgb(10, 48, 79))
+            text = "🖨️ طابعة أبله ولاء السريعة"
+            textSize = 25f
+            setTextColor(Color.rgb(24, 35, 110))
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(this).apply {
-            text = "اتصال مباشر بالطابعة عبر الشبكة"
+            text = "اختاري الملفات وحددي الصفحات واطبعي بسهولة ✨"
             textSize = 15f
             setTextColor(Color.rgb(79, 105, 130))
             gravity = Gravity.CENTER
@@ -97,8 +103,8 @@ class MainActivity : ComponentActivity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(18, 18, 18, 18)
-            setBackgroundColor(Color.WHITE)
-            elevation = 4f
+            background = roundedBackground(Color.WHITE, 22, Color.rgb(225, 232, 245), 1)
+            elevation = 5f
         }
         val section = TextView(this).apply {
             text = "الطابعات المكتشفة على Wi-Fi"
@@ -160,6 +166,10 @@ class MainActivity : ComponentActivity() {
         body.addView(settingsSummary)
         body.addView(printButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(note)
+        styleButton(scan, Color.rgb(37, 74, 190))
+        styleButton(choose, Color.rgb(112, 55, 190))
+        styleButton(settingsButton, Color.rgb(35, 132, 155))
+        styleButton(printButton, Color.rgb(13, 145, 104))
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -195,11 +205,95 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun chooseSetting(title: String, choices: Array<String>, selected: Int, apply: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(choices, selected) { dialog, which ->
-            apply(which)
-            settingsSummary.text = printSettingsText()
-            dialog.dismiss()
-        }.setNegativeButton("إلغاء", null).show()
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18, 8, 18, 8) }
+        val icons = arrayOf("🔹", "🔸", "⭐", "🟢", "🟣", "🟠")
+        choices.forEachIndexed { index, choice ->
+            val option = Button(this).apply {
+                text = "\${if (index == selected) "✓  " else "\${icons[index % icons.size]}  "}$choice"
+                textSize = 15f
+                isAllCaps = false
+                gravity = Gravity.CENTER
+                setTextColor(if (index == selected) Color.WHITE else Color.rgb(35, 52, 90))
+                background = roundedBackground(if (index == selected) Color.rgb(45, 75, 190) else Color.rgb(242, 246, 255), 16, if (index == selected) Color.rgb(45, 75, 190) else Color.rgb(220, 228, 245), 1)
+                setPadding(12, 7, 12, 7)
+                setOnClickListener {
+                    apply(index)
+                    settingsSummary.text = printSettingsText()
+                    (tag as? AlertDialog)?.dismiss()
+                }
+            }
+            panel.addView(option, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 9 })
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("✨ $title").setView(panel).setNegativeButton("إغلاق", null).create()
+        for (i in 0 until panel.childCount) panel.getChildAt(i).tag = dialog
+        dialog.show()
+    }
+
+    private fun roundedBackground(fill: Int, radius: Int, stroke: Int, strokeWidth: Int): GradientDrawable =
+        GradientDrawable().apply { setColor(fill); cornerRadius = radius.toFloat(); setStroke(strokeWidth, stroke) }
+
+    private fun styleButton(button: Button, color: Int) {
+        button.setTextColor(Color.WHITE)
+        button.textSize = 16f
+        button.setPadding(16, 14, 16, 14)
+        button.background = roundedBackground(color, 18, color, 1)
+        button.elevation = 3f
+    }
+
+    private fun configurePdfRanges(uris: List<Uri>, position: Int) {
+        if (position >= uris.size) {
+            printButton.isEnabled = selectedPrinter != null
+            status.text = "تم تجهيز $selectedName\\nتم تحديد نطاق الصفحات لملفات PDF."
+            return
+        }
+        val uri = uris[position]
+        val name = queryName(uri)
+        val isPdf = (contentResolver.getType(uri) ?: "").contains("pdf") || name.lowercase().endsWith(".pdf")
+        if (!isPdf) { configurePdfRanges(uris, position + 1); return }
+        try {
+            val descriptor = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF")
+            val pageCount = descriptor.use { pfd -> PdfRenderer(pfd).use { it.pageCount } }
+            if (pageCount <= 0) error("ملف PDF فارغ")
+            val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 12, 22, 4) }
+            val hint = TextView(this).apply {
+                text = "الملف: $name\\nعدد الصفحات: $pageCount\\nحددي أول وآخر صفحة تريدين طباعتهما."
+                textSize = 15f
+                setTextColor(Color.rgb(45, 57, 86))
+            }
+            val startInput = EditText(this).apply { hint = "من صفحة (1)"; inputType = InputType.TYPE_CLASS_NUMBER; setText("1"); textSize = 17f }
+            val endInput = EditText(this).apply { hint = "إلى صفحة ($pageCount)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(pageCount.toString()); textSize = 17f }
+            fields.addView(hint); fields.addView(startInput); fields.addView(endInput)
+            val dialog = AlertDialog.Builder(this).setTitle("📄 نطاق صفحات PDF").setView(fields)
+                .setPositiveButton("حفظ النطاق", null).setNeutralButton("كل الصفحات", null)
+                .setNegativeButton("إلغاء الاختيار", null).create()
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val first = startInput.text.toString().toIntOrNull()
+                    val last = endInput.text.toString().toIntOrNull()
+                    if (first == null || last == null || first !in 1..pageCount || last !in first..pageCount) {
+                        Toast.makeText(this, "اكتبي نطاقًا صحيحًا من 1 إلى $pageCount", Toast.LENGTH_LONG).show()
+                    } else {
+                        pdfPageRanges[uri.toString()] = first..last
+                        dialog.dismiss()
+                        configurePdfRanges(uris, position + 1)
+                    }
+                }
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    pdfPageRanges[uri.toString()] = 1..pageCount
+                    dialog.dismiss()
+                    configurePdfRanges(uris, position + 1)
+                }
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    selectedUris.remove(uri)
+                    dialog.dismiss()
+                    configurePdfRanges(selectedUris.toList(), position)
+                }
+            }
+            dialog.show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر قراءة عدد صفحات $name", Toast.LENGTH_LONG).show()
+            configurePdfRanges(uris, position + 1)
+        }
     }
 
     private fun scanPrinters() {
@@ -385,8 +479,10 @@ class MainActivity : ComponentActivity() {
                             pfd.use { descriptor ->
                                 PdfRenderer(descriptor).use { renderer ->
                                     if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
-                                    for (index in 0 until renderer.pageCount) {
-                                        runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: $name\nإرسال الصفحة ${index + 1} من ${renderer.pageCount}..." }
+                                    val pageRange = pdfPageRanges[uri.toString()] ?: (1..renderer.pageCount)
+                                    for (pageNumber in pageRange) {
+                                        val index = pageNumber - 1
+                                        runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: $name\nإرسال الصفحة $pageNumber من ${renderer.pageCount}..." }
                                         renderer.openPage(index).use { page ->
                                             val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
                                             try {
@@ -447,7 +543,8 @@ class MainActivity : ComponentActivity() {
                 descriptor.use { pfd ->
                     PdfRenderer(pfd).use { renderer ->
                         if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
-                        count += renderer.pageCount
+                        val range = pdfPageRanges[uri.toString()] ?: (1..renderer.pageCount)
+                        count += range.count()
                     }
                 }
             } else if (mime.startsWith("image/")) {
