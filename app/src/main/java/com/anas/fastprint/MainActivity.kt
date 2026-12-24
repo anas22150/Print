@@ -400,10 +400,10 @@ class MainActivity : ComponentActivity() {
                                                 sendBitmapAsPcl(output, bitmap, darknessThreshold)
                                                 output.flush()
                                                 totalPagesSent++
-                                                pauseBetweenPages(totalPagesSent, totalPagesToSend)
                                             } finally {
                                                 bitmap.recycle()
                                             }
+                                            pauseBetweenPages(totalPagesSent, totalPagesToSend)
                                         }
                                     }
                                 }
@@ -416,10 +416,10 @@ class MainActivity : ComponentActivity() {
                                 sendBitmapAsPcl(output, page, darknessThreshold)
                                 output.flush()
                                 totalPagesSent++
-                                pauseBetweenPages(totalPagesSent, totalPagesToSend)
                             } finally {
                                 page.recycle()
                             }
+                            pauseBetweenPages(totalPagesSent, totalPagesToSend)
                         } else {
                             error("نوع الملف غير مدعوم: $name")
                         }
