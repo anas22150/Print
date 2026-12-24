@@ -170,12 +170,12 @@ class MainActivity : ComponentActivity() {
         val previewHint = TextView(this).apply { text = "عرض صفحات الملف بالحجم الكامل داخل التطبيق — مرّر لأسفل لمشاهدة المستند كما هو"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
         val previewCount = TextView(this).apply { tag = "preview_count"; text = "جاري تجهيز المعاينة..."; textSize = 13f; setTextColor(Color.rgb(45,75,190)); setPadding(0,0,0,8) }
         previewStrip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        val previewScroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = true
-            addView(previewStrip)
-            layoutParams = LinearLayout.LayoutParams(-1, 520)
-        }
-        previewCard.addView(previewTitle); previewCard.addView(previewHint); previewCard.addView(previewCount); previewCard.addView(previewScroll)
+        // Use the screen's main ScrollView for the entire document.
+        // A nested fixed-height ScrollView was swallowing vertical swipes and hiding later pages.
+        previewCard.addView(previewTitle)
+        previewCard.addView(previewHint)
+        previewCard.addView(previewCount)
+        previewCard.addView(previewStrip, LinearLayout.LayoutParams(-1, -2))
         body.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
         body.addView(settingsButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(settingsSummary)
@@ -369,9 +369,11 @@ class MainActivity : ComponentActivity() {
                                 previewCard.findViewWithTag<TextView>("preview_count")?.text = "كل صفحات الملف: $totalPages صفحة"
                             }
                             val displayWidth = (resources.displayMetrics.widthPixels - (32 * resources.displayMetrics.density)).toInt().coerceAtLeast(320)
-                            val renderWidth = displayWidth * 2
+                            // Render each page using the already-open renderer at screen resolution.
+                            // This avoids opening a second PdfRenderer for the same document and prevents
+                            // huge 2x bitmaps from exhausting the phone's memory on long PDFs.
                             for (i in 0 until totalPages) {
-                                val bitmap = renderPdfPage(uri, i, renderWidth, (renderWidth * 1.5f).toInt()) ?: continue
+                                val bitmap = renderPdfPage(renderer, i, displayWidth, (displayWidth * 1.5f).toInt()) ?: continue
                                 runOnUiThread {
                                     val page = LinearLayout(this).apply {
                                         orientation = LinearLayout.VERTICAL
@@ -412,6 +414,19 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { status.text = "تعذر إنشاء معاينة للملف، لكن يمكنك متابعة الطباعة." }
             }
         }.start()
+    }
+
+    private fun renderPdfPage(renderer: PdfRenderer, pageIndex: Int, targetWidth: Int, targetHeight: Int): Bitmap? {
+        if (pageIndex !in 0 until renderer.pageCount) return null
+        return renderer.openPage(pageIndex).use { page ->
+            val scale = min(targetWidth.toFloat() / page.width, targetHeight.toFloat() / page.height)
+            val width = max(1, (page.width * scale).toInt())
+            val height = max(1, (page.height * scale).toInt())
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                Canvas(bitmap).drawColor(Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            }
+        }
     }
 
     private fun renderPdfPage(uri: Uri, pageIndex: Int, targetWidth: Int, targetHeight: Int): Bitmap? {
