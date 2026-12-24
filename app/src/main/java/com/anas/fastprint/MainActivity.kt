@@ -209,7 +209,7 @@ class MainActivity : ComponentActivity() {
         val icons = arrayOf("🔹", "🔸", "⭐", "🟢", "🟣", "🟠")
         choices.forEachIndexed { index, choice ->
             val option = Button(this).apply {
-                text = "\${if (index == selected) "✓  " else "\${icons[index % icons.size]}  "}$choice"
+                text = "${if (index == selected) "✓  " else "${icons[index % icons.size]}  "}$choice"
                 textSize = 15f
                 isAllCaps = false
                 gravity = Gravity.CENTER
