@@ -167,15 +167,20 @@ class MainActivity : ComponentActivity() {
         body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
         previewCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 14, 14, 14); background = roundedBackground(Color.WHITE, 20, Color.rgb(225,232,245), 1); visibility = View.GONE; elevation = 3f }
         val previewTitle = TextView(this).apply { text = "معاينة الملف قبل الطباعة"; textSize = 18f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(24,55,83)) }
-        val previewHint = TextView(this).apply { text = "عرض صفحات الملف بالحجم الكامل داخل التطبيق — مرّر لأسفل لمشاهدة المستند كما هو"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
+        val previewHint = TextView(this).apply { text = "مرّر يمينًا ويسارًا للتنقل بين صفحات الملف"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
         val previewCount = TextView(this).apply { tag = "preview_count"; text = "جاري تجهيز المعاينة..."; textSize = 13f; setTextColor(Color.rgb(45,75,190)); setPadding(0,0,0,8) }
-        previewStrip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        // Use the screen's main ScrollView for the entire document.
-        // A nested fixed-height ScrollView was swallowing vertical swipes and hiding later pages.
+        previewStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val horizontalPreview = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(previewStrip, HorizontalScrollView.LayoutParams(-2, -2))
+        }
+        val previewViewportHeight = (520 * resources.displayMetrics.density).toInt()
         previewCard.addView(previewTitle)
         previewCard.addView(previewHint)
         previewCard.addView(previewCount)
-        previewCard.addView(previewStrip, LinearLayout.LayoutParams(-1, -2))
+        previewCard.addView(horizontalPreview, LinearLayout.LayoutParams(-1, previewViewportHeight))
         body.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
         body.addView(settingsButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(settingsSummary)
@@ -377,7 +382,8 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     val page = LinearLayout(this).apply {
                                         orientation = LinearLayout.VERTICAL
-                                        setPadding(0, 10, 0, 14)
+                                        gravity = Gravity.CENTER_HORIZONTAL
+                                        setPadding(8, 10, 8, 14)
                                         background = roundedBackground(Color.WHITE, 8, Color.rgb(215,222,232), 1)
                                         elevation = 1f
                                     }
@@ -390,14 +396,15 @@ class MainActivity : ComponentActivity() {
                                     }
                                     val image = ImageView(this).apply {
                                         setImageBitmap(bitmap)
-                                        adjustViewBounds = true
                                         scaleType = ImageView.ScaleType.FIT_CENTER
                                         contentDescription = "محتوى الصفحة ${i+1}"
                                     }
                                     page.addView(label, LinearLayout.LayoutParams(-1, -2))
-                                    page.addView(image, LinearLayout.LayoutParams(-1, -2))
-                                    previewStrip.addView(page, LinearLayout.LayoutParams(-1, -2).apply {
-                                        bottomMargin = 14
+                                    val pageImageHeight = (470 * resources.displayMetrics.density).toInt()
+                                    page.addView(image, LinearLayout.LayoutParams(-1, pageImageHeight))
+                                    val pageWidth = (resources.displayMetrics.widthPixels - (64 * resources.displayMetrics.density)).toInt().coerceAtLeast(280)
+                                    previewStrip.addView(page, LinearLayout.LayoutParams(pageWidth, -2).apply {
+                                        marginEnd = (12 * resources.displayMetrics.density).toInt()
                                     })
                                 }
                             }
