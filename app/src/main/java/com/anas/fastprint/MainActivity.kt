@@ -20,7 +20,6 @@ import android.widget.EditText
 import android.app.AlertDialog
 import android.widget.LinearLayout
 import android.widget.ImageView
-import android.widget.HorizontalScrollView
 import android.text.InputType
 import android.widget.ScrollView
 import android.widget.TextView
@@ -168,10 +167,15 @@ class MainActivity : ComponentActivity() {
         body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
         previewCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 14, 14, 14); background = roundedBackground(Color.WHITE, 20, Color.rgb(225,232,245), 1); visibility = View.GONE; elevation = 3f }
         val previewTitle = TextView(this).apply { text = "معاينة الملف قبل الطباعة"; textSize = 18f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(24,55,83)) }
-        val previewHint = TextView(this).apply { text = "اضغط على أي صفحة لفتح العارض الداخلي"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
-        previewStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val previewScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(previewStrip) }
-        previewCard.addView(previewTitle); previewCard.addView(previewHint); previewCard.addView(previewScroll)
+        val previewHint = TextView(this).apply { text = "معاينة الملف كاملًا — مرّر لأسفل لمشاهدة كل الصفحات واضغط على صفحة لتكبيرها"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
+        val previewCount = TextView(this).apply { tag = "preview_count"; text = "جاري تجهيز المعاينة..."; textSize = 13f; setTextColor(Color.rgb(45,75,190)); setPadding(0,0,0,8) }
+        previewStrip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        val previewScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            addView(previewStrip)
+            layoutParams = LinearLayout.LayoutParams(-1, 520)
+        }
+        previewCard.addView(previewTitle); previewCard.addView(previewHint); previewCard.addView(previewCount); previewCard.addView(previewScroll)
         body.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
         body.addView(settingsButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(settingsSummary)
@@ -201,7 +205,7 @@ class MainActivity : ComponentActivity() {
             when (which) {
                 0 -> chooseSetting("ترتيب النسخ", arrayOf("مُجمّع: 1، 2، 3... ثم تكرار المجموعة", "غير مُجمّع: تكرار كل صفحة"), if (collateCopies) 0 else 1) { collateCopies = it == 0 }
                 1 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة"), duplexMode) { duplexMode = it }
-                2 -> chooseSetting("عدد النسخ", (1..200).map { "$it نسخة" }.toTypedArray(), copies - 1) { copies = it + 1 }
+                2 -> showCopiesDialog()
                 3 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1"), if (paperSource == 4) 1 else 0) { paperSource = if (it == 1) 4 else 0 }
                 4 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن"), when (mediaType) { 4 -> 1; 6 -> 2; 7 -> 3; 8 -> 4; 9 -> 5; else -> 0 }) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
                 5 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن"), when (darknessThreshold) { 120 -> 0; 165 -> 1; else -> 2 }) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
@@ -213,6 +217,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.show()
+    }
+
+
+    private fun showCopiesDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(copies.toString())
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setPadding(20, 18, 20, 18)
+            setHint("اكتب عدد النسخ")
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 12, 24, 4)
+            addView(TextView(this@MainActivity).apply {
+                text = "اكتب العدد المطلوب. لا يوجد حد 200 داخل التطبيق."
+                textSize = 14f
+                setTextColor(Color.rgb(70, 85, 110))
+                setPadding(0, 0, 0, 12)
+            })
+            addView(input)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("عدد النسخ").setView(panel)
+            .setPositiveButton("حفظ", null).setNegativeButton("إلغاء", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().toLongOrNull()
+                if (value == null || value < 1L || value > Int.MAX_VALUE.toLong()) {
+                    Toast.makeText(this, "اكتب رقمًا صحيحًا أكبر من صفر", Toast.LENGTH_LONG).show()
+                } else {
+                    copies = value.toInt()
+                    settingsSummary.text = printSettingsText()
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun chooseSetting(title: String, choices: Array<String>, selected: Int, apply: (Int) -> Unit) {
@@ -322,24 +364,36 @@ class MainActivity : ComponentActivity() {
                     val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return@Thread
                     pfd.use { fd ->
                         PdfRenderer(fd).use { renderer ->
-                            val count = min(renderer.pageCount, 12)
-                            for (i in 0 until count) {
-                                val bitmap = renderPdfPage(uri, i, 420, 594) ?: continue
+                            val totalPages = renderer.pageCount
+                            runOnUiThread {
+                                previewCard.findViewWithTag<TextView>("preview_count")?.text = "كل صفحات الملف: $totalPages صفحة"
+                            }
+                            for (i in 0 until totalPages) {
+                                val bitmap = renderPdfPage(uri, i, 240, 340) ?: continue
                                 runOnUiThread {
-                                    val tile = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(5,4,5,4) }
-                                    val image = ImageView(this).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.FIT_CENTER; background = roundedBackground(Color.WHITE, 8, Color.LTGRAY, 1); contentDescription = "معاينة الصفحة ${i+1}" }
-                                    tile.addView(image, LinearLayout.LayoutParams(112, 158))
-                                    val label = TextView(this).apply { text = "صفحة ${i+1}"; textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.DKGRAY) }
+                                    val tile = LinearLayout(this).apply {
+                                        orientation = LinearLayout.VERTICAL
+                                        gravity = Gravity.CENTER
+                                        setPadding(8, 8, 8, 8)
+                                        background = roundedBackground(Color.rgb(248,250,254), 12, Color.rgb(225,232,245), 1)
+                                    }
+                                    val image = ImageView(this).apply {
+                                        setImageBitmap(bitmap)
+                                        scaleType = ImageView.ScaleType.FIT_CENTER
+                                        background = roundedBackground(Color.WHITE, 6, Color.LTGRAY, 1)
+                                        contentDescription = "معاينة الصفحة ${i+1}"
+                                    }
+                                    tile.addView(image, LinearLayout.LayoutParams(160, 226))
+                                    val label = TextView(this).apply {
+                                        text = "صفحة ${i+1} من $totalPages"
+                                        textSize = 13f
+                                        gravity = Gravity.CENTER
+                                        setTextColor(Color.rgb(45,65,95))
+                                        setPadding(0, 5, 0, 2)
+                                    }
                                     tile.addView(label)
                                     tile.setOnClickListener { showPdfViewer(uri, i) }
-                                    previewStrip.addView(tile)
-                                }
-                            }
-                            runOnUiThread {
-                                if (renderer.pageCount > 12) {
-                                    val more = TextView(this).apply { text = "+${renderer.pageCount-12} صفحة"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.rgb(45,75,190)); setPadding(12,20,12,20) }
-                                    more.setOnClickListener { showPdfViewer(uri, 12) }
-                                    previewStrip.addView(more)
+                                    previewStrip.addView(tile, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
                                 }
                             }
                         }
@@ -581,9 +635,9 @@ class MainActivity : ComponentActivity() {
                     output.write(("\u001b&l" + paperSource + "H").toByteArray(Charsets.US_ASCII))
                     output.write(("\u001b&l" + mediaType + "M").toByteArray(Charsets.US_ASCII))
                     output.flush()
-                    var totalPagesSent = 0
+                    var totalPagesSent = 0L
                     val softwarePasses = if (collateCopies) copies else 1
-                    val totalPagesToSend = countPages(jobs) * softwarePasses
+                    val totalPagesToSend = countPages(jobs).toLong() * softwarePasses.toLong()
                     for (copyIndex in 0 until softwarePasses) {
                     jobs.forEachIndexed { fileIndex, uri ->
                         val name = queryName(uri)
@@ -670,7 +724,7 @@ class MainActivity : ComponentActivity() {
         return count
     }
 
-    private fun pauseBetweenPages(sent: Int, total: Int) {
+    private fun pauseBetweenPages(sent: Long, total: Long) {
         val delay = delayBetweenPagesSeconds
         if (delay <= 0 || sent >= total) return
         for (remaining in delay downTo 1) {
