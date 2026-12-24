@@ -260,8 +260,8 @@ class MainActivity : ComponentActivity() {
                 textSize = 15f
                 setTextColor(Color.rgb(45, 57, 86))
             }
-            val startInput = EditText(this).apply { hint = "من صفحة (1)"; inputType = InputType.TYPE_CLASS_NUMBER; setText("1"); textSize = 17f }
-            val endInput = EditText(this).apply { hint = "إلى صفحة ($pageCount)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(pageCount.toString()); textSize = 17f }
+            val startInput = EditText(this).apply { setHint("من صفحة (1)"); inputType = InputType.TYPE_CLASS_NUMBER; setText("1"); textSize = 17f }
+            val endInput = EditText(this).apply { setHint("إلى صفحة ($pageCount)"); inputType = InputType.TYPE_CLASS_NUMBER; setText(pageCount.toString()); textSize = 17f }
             fields.addView(hint); fields.addView(startInput); fields.addView(endInput)
             val dialog = AlertDialog.Builder(this).setTitle("📄 نطاق صفحات PDF").setView(fields)
                 .setPositiveButton("حفظ النطاق", null).setNeutralButton("كل الصفحات", null)
