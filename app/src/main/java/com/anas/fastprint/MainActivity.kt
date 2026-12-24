@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
             isHorizontalScrollBarEnabled = true
             isFillViewport = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            addView(previewStrip, HorizontalScrollView.LayoutParams(-2, -2))
+            addView(previewStrip, android.view.ViewGroup.LayoutParams(-2, -2))
         }
         val previewViewportHeight = (520 * resources.displayMetrics.density).toInt()
         previewCard.addView(previewTitle)
