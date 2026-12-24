@@ -19,6 +19,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.app.AlertDialog
 import android.widget.LinearLayout
+import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.text.InputType
 import android.widget.ScrollView
 import android.widget.TextView
@@ -40,6 +42,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var printerList: LinearLayout
     private lateinit var printButton: Button
     private lateinit var settingsSummary: TextView
+    private lateinit var previewStrip: LinearLayout
+    private lateinit var previewCard: LinearLayout
     private var duplexMode = 0
     private var copies = 1
     private var collateCopies = true
@@ -162,6 +166,13 @@ class MainActivity : ComponentActivity() {
         body.addView(subtitle)
         body.addView(card)
         body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
+        previewCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 14, 14, 14); background = roundedBackground(Color.WHITE, 20, Color.rgb(225,232,245), 1); visibility = View.GONE; elevation = 3f }
+        val previewTitle = TextView(this).apply { text = "معاينة الملف قبل الطباعة"; textSize = 18f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(24,55,83)) }
+        val previewHint = TextView(this).apply { text = "اضغط على أي صفحة لفتح العارض الداخلي"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
+        previewStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val previewScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(previewStrip) }
+        previewCard.addView(previewTitle); previewCard.addView(previewHint); previewCard.addView(previewScroll)
+        body.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
         body.addView(settingsButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
         body.addView(settingsSummary)
         body.addView(printButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
@@ -244,6 +255,7 @@ class MainActivity : ComponentActivity() {
         if (position >= uris.size) {
             printButton.isEnabled = selectedPrinter != null
             status.text = "تم تجهيز $selectedName\\nتم تحديد نطاق الصفحات لملفات PDF."
+            renderSelectedPreview()
             return
         }
         val uri = uris[position]
@@ -294,6 +306,108 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "تعذر قراءة عدد صفحات $name", Toast.LENGTH_LONG).show()
             configurePdfRanges(uris, position + 1)
         }
+    }
+
+
+    private fun renderSelectedPreview() {
+        previewStrip.removeAllViews()
+        if (selectedUris.isEmpty()) { previewCard.visibility = View.GONE; return }
+        previewCard.visibility = View.VISIBLE
+        val uri = selectedUris.first()
+        val name = queryName(uri)
+        val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
+        Thread {
+            try {
+                if (mime.contains("pdf") || name.lowercase().endsWith(".pdf")) {
+                    val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return@Thread
+                    pfd.use { fd ->
+                        PdfRenderer(fd).use { renderer ->
+                            val count = min(renderer.pageCount, 12)
+                            for (i in 0 until count) {
+                                val bitmap = renderPdfPage(uri, i, 420, 594) ?: continue
+                                runOnUiThread {
+                                    val tile = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(5,4,5,4) }
+                                    val image = ImageView(this).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.FIT_CENTER; background = roundedBackground(Color.WHITE, 8, Color.LTGRAY, 1); contentDescription = "معاينة الصفحة ${i+1}" }
+                                    tile.addView(image, LinearLayout.LayoutParams(112, 158))
+                                    val label = TextView(this).apply { text = "صفحة ${i+1}"; textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.DKGRAY) }
+                                    tile.addView(label)
+                                    tile.setOnClickListener { showPdfViewer(uri, i) }
+                                    previewStrip.addView(tile)
+                                }
+                            }
+                            runOnUiThread {
+                                if (renderer.pageCount > 12) {
+                                    val more = TextView(this).apply { text = "+${renderer.pageCount-12} صفحة"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.rgb(45,75,190)); setPadding(12,20,12,20) }
+                                    more.setOnClickListener { showPdfViewer(uri, 12) }
+                                    previewStrip.addView(more)
+                                }
+                            }
+                        }
+                    }
+                } else if (mime.startsWith("image/")) {
+                    val bitmap = decodeImage(uri) ?: return@Thread
+                    runOnUiThread {
+                        val image = ImageView(this).apply { setImageBitmap(bitmap); adjustViewBounds = true; maxHeight = 420; scaleType = ImageView.ScaleType.FIT_CENTER }
+                        previewStrip.addView(image, LinearLayout.LayoutParams(220, 260))
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { status.text = "تعذر إنشاء معاينة للملف، لكن يمكنك متابعة الطباعة." }
+            }
+        }.start()
+    }
+
+    private fun renderPdfPage(uri: Uri, pageIndex: Int, targetWidth: Int, targetHeight: Int): Bitmap? {
+        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return null
+        return pfd.use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                if (pageIndex !in 0 until renderer.pageCount) return@use null
+                renderer.openPage(pageIndex).use { page ->
+                    val scale = min(targetWidth.toFloat()/page.width, targetHeight.toFloat()/page.height)
+                    val w = max(1, (page.width*scale).toInt())
+                    val h = max(1, (page.height*scale).toInt())
+                    Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also { bmp ->
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showPdfViewer(uri: Uri, startPage: Int) {
+        val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12,12,12,12); setBackgroundColor(Color.rgb(238,242,248)) }
+        val pageLabel = TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.rgb(30,45,75)); setPadding(0,4,0,10) }
+        val image = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; background = roundedBackground(Color.WHITE,12,Color.LTGRAY,1) }
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val previous = Button(this).apply { text = "السابق"; isAllCaps = false }
+        val next = Button(this).apply { text = "التالي"; isAllCaps = false }
+        controls.addView(previous, LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = 6 })
+        controls.addView(next, LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = 6 })
+        holder.addView(pageLabel)
+        holder.addView(image, LinearLayout.LayoutParams(-1,0,1f))
+        holder.addView(controls)
+        var current = startPage
+        val dialog = AlertDialog.Builder(this).setTitle("عارض PDF الداخلي").setView(holder).setPositiveButton("تم",null).create()
+        fun loadPage() {
+            Thread {
+                val bmp = renderPdfPage(uri,current,1400,1900)
+                val total = try {
+                    contentResolver.openFileDescriptor(uri,"r")!!.use { PdfRenderer(it).use { r -> r.pageCount } }
+                } catch (_: Exception) { 0 }
+                runOnUiThread {
+                    if (bmp != null) image.setImageBitmap(bmp)
+                    pageLabel.text = "الصفحة ${current+1} من ${total}"
+                    previous.isEnabled = current > 0
+                    next.isEnabled = current < total-1
+                }
+            }.start()
+        }
+        previous.setOnClickListener { if (current > 0) { current--; loadPage() } }
+        next.setOnClickListener { current++; loadPage() }
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels*0.96).toInt(), (resources.displayMetrics.heightPixels*0.86).toInt())
+        loadPage()
     }
 
     private fun scanPrinters() {
