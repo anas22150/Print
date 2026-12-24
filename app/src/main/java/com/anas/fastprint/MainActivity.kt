@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
         body.addView(choose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
         previewCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 14, 14, 14); background = roundedBackground(Color.WHITE, 20, Color.rgb(225,232,245), 1); visibility = View.GONE; elevation = 3f }
         val previewTitle = TextView(this).apply { text = "معاينة الملف قبل الطباعة"; textSize = 18f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(24,55,83)) }
-        val previewHint = TextView(this).apply { text = "معاينة الملف كاملًا — مرّر لأسفل لمشاهدة كل الصفحات واضغط على صفحة لتكبيرها"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
+        val previewHint = TextView(this).apply { text = "عرض صفحات الملف بالحجم الكامل داخل التطبيق — مرّر لأسفل لمشاهدة المستند كما هو"; textSize = 12f; setTextColor(Color.rgb(95,110,130)); setPadding(0,4,0,10) }
         val previewCount = TextView(this).apply { tag = "preview_count"; text = "جاري تجهيز المعاينة..."; textSize = 13f; setTextColor(Color.rgb(45,75,190)); setPadding(0,0,0,8) }
         previewStrip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val previewScroll = ScrollView(this).apply {
@@ -368,32 +368,35 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread {
                                 previewCard.findViewWithTag<TextView>("preview_count")?.text = "كل صفحات الملف: $totalPages صفحة"
                             }
+                            val displayWidth = (resources.displayMetrics.widthPixels - (32 * resources.displayMetrics.density)).toInt().coerceAtLeast(320)
+                            val renderWidth = displayWidth * 2
                             for (i in 0 until totalPages) {
-                                val bitmap = renderPdfPage(uri, i, 240, 340) ?: continue
+                                val bitmap = renderPdfPage(uri, i, renderWidth, (renderWidth * 1.5f).toInt()) ?: continue
                                 runOnUiThread {
-                                    val tile = LinearLayout(this).apply {
+                                    val page = LinearLayout(this).apply {
                                         orientation = LinearLayout.VERTICAL
+                                        setPadding(0, 10, 0, 14)
+                                        background = roundedBackground(Color.WHITE, 8, Color.rgb(215,222,232), 1)
+                                        elevation = 1f
+                                    }
+                                    val label = TextView(this).apply {
+                                        text = "الصفحة ${i+1} من $totalPages"
+                                        textSize = 12f
                                         gravity = Gravity.CENTER
-                                        setPadding(8, 8, 8, 8)
-                                        background = roundedBackground(Color.rgb(248,250,254), 12, Color.rgb(225,232,245), 1)
+                                        setTextColor(Color.rgb(75,90,110))
+                                        setPadding(0, 0, 0, 7)
                                     }
                                     val image = ImageView(this).apply {
                                         setImageBitmap(bitmap)
+                                        adjustViewBounds = true
                                         scaleType = ImageView.ScaleType.FIT_CENTER
-                                        background = roundedBackground(Color.WHITE, 6, Color.LTGRAY, 1)
-                                        contentDescription = "معاينة الصفحة ${i+1}"
+                                        contentDescription = "محتوى الصفحة ${i+1}"
                                     }
-                                    tile.addView(image, LinearLayout.LayoutParams(160, 226))
-                                    val label = TextView(this).apply {
-                                        text = "صفحة ${i+1} من $totalPages"
-                                        textSize = 13f
-                                        gravity = Gravity.CENTER
-                                        setTextColor(Color.rgb(45,65,95))
-                                        setPadding(0, 5, 0, 2)
-                                    }
-                                    tile.addView(label)
-                                    tile.setOnClickListener { showPdfViewer(uri, i) }
-                                    previewStrip.addView(tile, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
+                                    page.addView(label, LinearLayout.LayoutParams(-1, -2))
+                                    page.addView(image, LinearLayout.LayoutParams(-1, -2))
+                                    previewStrip.addView(page, LinearLayout.LayoutParams(-1, -2).apply {
+                                        bottomMargin = 14
+                                    })
                                 }
                             }
                         }
