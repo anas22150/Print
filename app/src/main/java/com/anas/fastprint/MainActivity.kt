@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private var paperSource = 0
     private var mediaType = 0
     private var darknessThreshold = 165
+    private var delayBetweenPagesSeconds = 0
     private val printers = mutableListOf<String>()
     private var selectedPrinter: String? = null
     private val selectedUris = mutableListOf<Uri>()
@@ -169,11 +170,12 @@ class MainActivity : ComponentActivity() {
         val source = if (paperSource == 4) "الدرج 1" else "تلقائي"
         val media = when (mediaType) { 4 -> "ورق ثقيل"; 6 -> "كرتون"; 7 -> "ورق ترويسة"; 8 -> "ظروف"; 9 -> "ورق خشن"; else -> "ورق عادي" }
         val darkness = when (darknessThreshold) { 120 -> "فاتح"; 165 -> "متوسط"; else -> "داكن" }
-        return "النسخ: $copies | الترتيب: " + (if (collateCopies) "مُجمّع" else "غير مُجمّع") + " | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness"
+        val delay = if (delayBetweenPagesSeconds == 0) "بدون مهلة" else "$delayBetweenPagesSeconds ثانية"
+        return "النسخ: $copies | الترتيب: " + (if (collateCopies) "مُجمّع" else "غير مُجمّع") + " | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness\nالمهلة بين كل ورقة: $delay"
     }
 
     private fun showPrintSettings() {
-        val options = arrayOf("ترتيب النسخ", "الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة")
+        val options = arrayOf("ترتيب النسخ", "الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة", "المهلة بين كل ورقة")
         AlertDialog.Builder(this).setTitle("إعدادات الطباعة").setItems(options) { _, which ->
             when (which) {
                 0 -> chooseSetting("ترتيب النسخ", arrayOf("مُجمّع: 1، 2، 3... ثم تكرار المجموعة", "غير مُجمّع: تكرار كل صفحة"), if (collateCopies) 0 else 1) { collateCopies = it == 0 }
@@ -182,6 +184,12 @@ class MainActivity : ComponentActivity() {
                 3 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1"), if (paperSource == 4) 1 else 0) { paperSource = if (it == 1) 4 else 0 }
                 4 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن"), when (mediaType) { 4 -> 1; 6 -> 2; 7 -> 3; 8 -> 4; 9 -> 5; else -> 0 }) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
                 5 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن"), when (darknessThreshold) { 120 -> 0; 165 -> 1; else -> 2 }) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
+                6 -> {
+                    val seconds = intArrayOf(0, 1, 2, 3, 5, 10, 15, 30, 60)
+                    chooseSetting("المهلة بين كل ورقة", arrayOf("بدون مهلة", "1 ثانية", "2 ثانية", "3 ثوانٍ", "5 ثوانٍ", "10 ثوانٍ", "15 ثانية", "30 ثانية", "60 ثانية"), seconds.indexOf(delayBetweenPagesSeconds).coerceAtLeast(0)) {
+                        delayBetweenPagesSeconds = seconds[it]
+                    }
+                }
             }
         }.show()
     }
@@ -367,6 +375,7 @@ class MainActivity : ComponentActivity() {
                     output.flush()
                     var totalPagesSent = 0
                     val softwarePasses = if (collateCopies) copies else 1
+                    val totalPagesToSend = countPages(jobs) * softwarePasses
                     for (copyIndex in 0 until softwarePasses) {
                     jobs.forEachIndexed { fileIndex, uri ->
                         val name = queryName(uri)
@@ -391,6 +400,7 @@ class MainActivity : ComponentActivity() {
                                                 sendBitmapAsPcl(output, bitmap, darknessThreshold)
                                                 output.flush()
                                                 totalPagesSent++
+                                                pauseBetweenPages(totalPagesSent, totalPagesToSend)
                                             } finally {
                                                 bitmap.recycle()
                                             }
@@ -406,6 +416,7 @@ class MainActivity : ComponentActivity() {
                                 sendBitmapAsPcl(output, page, darknessThreshold)
                                 output.flush()
                                 totalPagesSent++
+                                pauseBetweenPages(totalPagesSent, totalPagesToSend)
                             } finally {
                                 page.recycle()
                             }
@@ -424,6 +435,39 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { printButton.isEnabled = selectedPrinter != null && selectedUris.isNotEmpty() }
             }
         }.start()
+    }
+
+    private fun countPages(jobs: List<Uri>): Int {
+        var count = 0
+        jobs.forEach { uri ->
+            val name = queryName(uri)
+            val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
+            if (mime.contains("pdf") || name.lowercase().endsWith(".pdf")) {
+                val descriptor = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF: $name")
+                descriptor.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
+                        count += renderer.pageCount
+                    }
+                }
+            } else if (mime.startsWith("image/")) {
+                count++
+            } else {
+                error("نوع الملف غير مدعوم: $name")
+            }
+        }
+        return count
+    }
+
+    private fun pauseBetweenPages(sent: Int, total: Int) {
+        val delay = delayBetweenPagesSeconds
+        if (delay <= 0 || sent >= total) return
+        for (remaining in delay downTo 1) {
+            runOnUiThread {
+                status.text = "تم إرسال $sent من $total ورقة.\nاستراحة بين الصفحات: $remaining ثانية..."
+            }
+            Thread.sleep(1000)
+        }
     }
 
     private fun decodeImage(uri: Uri): Bitmap? {
