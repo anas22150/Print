@@ -667,8 +667,17 @@ class MainActivity : ComponentActivity() {
                     output.flush()
                     var totalPagesSent = 0L
                     val softwarePasses = if (collateCopies) copies else 1
-                    val totalPagesToSend = countPages(jobs).toLong() * softwarePasses.toLong()
+                    val pagesPerSet = countPages(jobs)
+                    val totalPagesToSend = pagesPerSet.toLong() * softwarePasses.toLong()
                     for (copyIndex in 0 until softwarePasses) {
+                        // If the previous collated set had an odd page count,
+                        // explicitly select the next sheet's front side.
+                        // PCL ESC&a1G advances to the next front side and skips
+                        // the unused back side without relying on a plain form feed.
+                        if (copyIndex > 0 && duplexMode != 0 && pagesPerSet % 2 == 1) {
+                            output.write("\u001b&a1G".toByteArray(Charsets.US_ASCII))
+                            output.flush()
+                        }
                     jobs.forEachIndexed { fileIndex, uri ->
                         val name = queryName(uri)
                         val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
@@ -721,12 +730,6 @@ class MainActivity : ComponentActivity() {
                             error("نوع الملف غير مدعوم: $name")
                         }
                     }
-                        // In duplex mode, explicitly advance over the unused back side
-                        // when this printed set contains an odd number of pages.
-                        if (duplexMode != 0 && countPages(jobs) % 2 == 1) {
-                            output.write(0x0c)
-                            output.flush()
-                        }
                     }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
