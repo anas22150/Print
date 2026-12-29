@@ -685,7 +685,10 @@ class MainActivity : ComponentActivity() {
                                             val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
                                             try {
                                                 Canvas(bitmap).drawColor(Color.WHITE)
-                                                val scale = min(2480f / page.width, 3508f / page.height)
+                                                // Keep PDF content inside the Ricoh's printable side margins.
+                                                // The full A4 raster is still sent; only the content is inset.
+                                                val sideSafeMargin = 55f
+                                                val scale = min((2480f - sideSafeMargin * 2f) / page.width, 3508f / page.height)
                                                 val renderWidth = (page.width * scale).toInt()
                                                 val renderHeight = (page.height * scale).toInt()
                                                 val left = (2480 - renderWidth) / 2
@@ -784,7 +787,9 @@ class MainActivity : ComponentActivity() {
         val page = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(page)
         canvas.drawColor(Color.WHITE)
-        val scale = min(2480f / source.width, 3508f / source.height)
+        // Preserve a small printable margin on both sides to prevent edge clipping.
+        val sideSafeMargin = 55f
+        val scale = min((2480f - sideSafeMargin * 2f) / source.width, 3508f / source.height)
         val width = (source.width * scale).toInt()
         val height = (source.height * scale).toInt()
         val left = (2480 - width) / 2
