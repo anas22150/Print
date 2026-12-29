@@ -371,14 +371,18 @@ class MainActivity : ComponentActivity() {
                     pfd.use { fd ->
                         PdfRenderer(fd).use { renderer ->
                             val totalPages = renderer.pageCount
+                            val selectedRange = (pdfPageRanges[uri.toString()] ?: (1..totalPages))
+                                .let { it.first.coerceIn(1, totalPages)..it.last.coerceIn(1, totalPages) }
                             runOnUiThread {
-                                previewCard.findViewWithTag<TextView>("preview_count")?.text = "كل صفحات الملف: $totalPages صفحة"
+                                previewCard.findViewWithTag<TextView>("preview_count")?.text =
+                                    "النطاق المعروض: ${selectedRange.first} إلى ${selectedRange.last} من $totalPages صفحة"
                             }
                             val displayWidth = (resources.displayMetrics.widthPixels - (32 * resources.displayMetrics.density)).toInt().coerceAtLeast(320)
                             // Render each page using the already-open renderer at screen resolution.
                             // This avoids opening a second PdfRenderer for the same document and prevents
                             // huge 2x bitmaps from exhausting the phone's memory on long PDFs.
-                            for (i in 0 until totalPages) {
+                            for (pageNumber in selectedRange) {
+                                val i = pageNumber - 1
                                 val bitmap = renderPdfPage(renderer, i, displayWidth, (displayWidth * 1.5f).toInt()) ?: continue
                                 runOnUiThread {
                                     val page = LinearLayout(this).apply {
@@ -389,7 +393,7 @@ class MainActivity : ComponentActivity() {
                                         elevation = 1f
                                     }
                                     val label = TextView(this).apply {
-                                        text = "الصفحة ${i+1} من $totalPages"
+                                        text = "الصفحة $pageNumber من $totalPages"
                                         textSize = 12f
                                         gravity = Gravity.CENTER
                                         setTextColor(Color.rgb(75,90,110))
@@ -714,6 +718,12 @@ class MainActivity : ComponentActivity() {
                             error("نوع الملف غير مدعوم: $name")
                         }
                     }
+                        // In duplex mode, explicitly advance over the unused back side
+                        // when this printed set contains an odd number of pages.
+                        if (duplexMode != 0 && countPages(jobs) % 2 == 1) {
+                            output.write(0x0c)
+                            output.flush()
+                        }
                     }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
