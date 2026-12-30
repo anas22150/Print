@@ -858,22 +858,29 @@ class MainActivity : ComponentActivity() {
         val width = bitmap.width
         val height = bitmap.height
         fun command(value: String) { output.write(value.toByteArray(Charsets.US_ASCII)) }
-        // Define a clean A4 page and explicitly place raster output at the
-        // logical page origin. PCL's default text top margin is 1/2 inch;
-        // leaving the cursor there while sending a full-height raster can
-        // push the bottom of the image beyond the page and clip it.
+
+        // Send a 300-dpi source raster, but explicitly scale it to the full
+        // physical A4 page in PCL decipoints. This avoids relying on the
+        // printer's default 600-dpi raster interpretation or implicit sizing.
+        // A4 = 5953 x 8419 decipoints; landscape swaps the destination axes.
+        val destinationWidth = if (landscape) 8419 else 5953
+        val destinationHeight = if (landscape) 5953 else 8419
+
         command("\u001b&l26A") // A4
-        command(if (landscape) "\u001b&l1O" else "\u001b&l0O")  // Page orientation
-        command("\u001b&l0E")  // Top margin = 0 lines
+        command(if (landscape) "\u001b&l1O" else "\u001b&l0O") // Orientation
+        command("\u001b&l0E") // Top margin = 0 lines
         command("\u001b&u300D") // PCL coordinate units = 300/inch
-        command("\u001b*p0X")  // Absolute horizontal position = 0
-        command("\u001b*p0Y")  // Absolute vertical position = 0
-        command("\u001b*t300R") // Raster resolution = 300 dpi
-        command("\u001b*r0F")   // Raster presentation mode
-        command("\u001b*r${width}S")
-        command("\u001b*r${height}T")
-        command("\u001b*r0A")  // Start at left-most printable position
-        command("\u001b*b0M")  // Unencoded raster rows
+        command("\u001b*p0X") // Absolute horizontal position = 0
+        command("\u001b*p0Y") // Absolute vertical position = 0
+        command("\u001b*t300R") // Source raster resolution = 300 dpi
+        command("\u001b*t${destinationWidth}H") // Destination raster width in decipoints
+        command("\u001b*t${destinationHeight}V") // Destination raster height in decipoints
+        command("\u001b*r0F") // Raster presentation mode
+        command("\u001b*r${width}S") // Source raster width
+        command("\u001b*r${height}T") // Source raster height
+        command("\u001b*r0A") // Start raster graphics at logical page left
+        command("\u001b*b0M") // Unencoded raster rows
+
         val pixels = IntArray(width)
         val row = ByteArray((width + 7) / 8)
         for (y in 0 until height) {
