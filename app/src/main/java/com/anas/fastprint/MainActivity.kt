@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
     private var mediaType = 0
     private var darknessThreshold = 165
     private var delayBetweenPagesSeconds = 0
+    private var pagesPerSheet = 1
+    private var mergeLandscape = false
     private val printers = mutableListOf<String>()
     private var selectedPrinter: String? = null
     private val selectedUris = mutableListOf<Uri>()
@@ -202,20 +204,39 @@ class MainActivity : ComponentActivity() {
         val media = when (mediaType) { 4 -> "ورق ثقيل"; 6 -> "كرتون"; 7 -> "ورق ترويسة"; 8 -> "ظروف"; 9 -> "ورق خشن"; else -> "ورق عادي" }
         val darkness = when (darknessThreshold) { 120 -> "فاتح"; 165 -> "متوسط"; else -> "داكن" }
         val delay = if (delayBetweenPagesSeconds == 0) "بدون مهلة" else "$delayBetweenPagesSeconds ثانية"
-        return "النسخ: $copies | الترتيب: " + (if (collateCopies) "مُجمّع" else "غير مُجمّع") + " | $duplex\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness\nالمهلة بين كل ورقة: $delay"
+        val merge = when (pagesPerSheet) {
+            2 -> "صفحتان في الورقة"
+            4 -> "4 صفحات في الورقة"
+            else -> "بدون دمج"
+        } + if (pagesPerSheet > 1) (if (mergeLandscape) " - بالعرض" else " - بالطول") else ""
+        return "النسخ: $copies | الترتيب: " + (if (collateCopies) "مُجمّع" else "غير مُجمّع") + " | $duplex\nدمج الصفحات: $merge\nمصدر الورق: $source | النوع: $media | الكثافة: $darkness\nالمهلة بين كل ورقة: $delay"
     }
 
     private fun showPrintSettings() {
-        val options = arrayOf("ترتيب النسخ", "الطباعة على الوجهين", "عدد النسخ", "مصدر الورق", "نوع الورق", "كثافة الطباعة", "المهلة بين كل ورقة")
+        val options = arrayOf("ترتيب النسخ", "الطباعة على الوجهين", "عدد النسخ", "دمج الصفحات", "مصدر الورق", "نوع الورق", "كثافة الطباعة", "المهلة بين كل ورقة")
         AlertDialog.Builder(this).setTitle("إعدادات الطباعة").setItems(options) { _, which ->
             when (which) {
                 0 -> chooseSetting("ترتيب النسخ", arrayOf("مُجمّع: 1، 2، 3... ثم تكرار المجموعة", "غير مُجمّع: تكرار كل صفحة"), if (collateCopies) 0 else 1) { collateCopies = it == 0 }
                 1 -> chooseSetting("الطباعة على الوجهين", arrayOf("وجه واحد", "وجهين - الحافة الطويلة", "وجهين - الحافة القصيرة"), duplexMode) { duplexMode = it }
                 2 -> showCopiesDialog()
-                3 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1"), if (paperSource == 4) 1 else 0) { paperSource = if (it == 1) 4 else 0 }
-                4 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن"), when (mediaType) { 4 -> 1; 6 -> 2; 7 -> 3; 8 -> 4; 9 -> 5; else -> 0 }) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
-                5 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن"), when (darknessThreshold) { 120 -> 0; 165 -> 1; else -> 2 }) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
-                6 -> {
+                3 -> {
+                    chooseSetting("دمج الصفحات", arrayOf("بدون دمج - صفحة واحدة في الورقة", "دمج صفحتين في ورقة", "دمج 4 صفحات في ورقة"), when (pagesPerSheet) { 2 -> 1; 4 -> 2; else -> 0 }) {
+                        pagesPerSheet = when (it) { 1 -> 2; 2 -> 4; else -> 1 }
+                        if (pagesPerSheet == 1) {
+                            mergeLandscape = false
+                            settingsSummary.text = printSettingsText()
+                        } else {
+                            chooseSetting("اتجاه دمج الصفحات", arrayOf("بالطول - ترتيب رأسي", "بالعرض - ترتيب أفقي"), if (mergeLandscape) 1 else 0) {
+                                mergeLandscape = it == 1
+                                settingsSummary.text = printSettingsText()
+                            }
+                        }
+                    }
+                }
+                4 -> chooseSetting("مصدر الورق", arrayOf("تلقائي", "الدرج 1"), if (paperSource == 4) 1 else 0) { paperSource = if (it == 1) 4 else 0 }
+                5 -> chooseSetting("نوع الورق", arrayOf("عادي", "ثقيل", "كرتون", "ورق ترويسة", "ظروف", "خشن"), when (mediaType) { 4 -> 1; 6 -> 2; 7 -> 3; 8 -> 4; 9 -> 5; else -> 0 }) { mediaType = when (it) { 1 -> 4; 2 -> 6; 3 -> 7; 4 -> 8; 5 -> 9; else -> 0 } }
+                6 -> chooseSetting("كثافة الطباعة", arrayOf("فاتح", "متوسط", "داكن"), when (darknessThreshold) { 120 -> 0; 165 -> 1; else -> 2 }) { darknessThreshold = when (it) { 0 -> 120; 1 -> 165; else -> 205 } }
+                7 -> {
                     val seconds = intArrayOf(0, 1, 2, 3, 5, 10, 15, 30, 60)
                     chooseSetting("المهلة بين كل ورقة", arrayOf("بدون مهلة", "1 ثانية", "2 ثانية", "3 ثوانٍ", "5 ثوانٍ", "10 ثوانٍ", "15 ثانية", "30 ثانية", "60 ثانية"), seconds.indexOf(delayBetweenPagesSeconds).coerceAtLeast(0)) {
                         delayBetweenPagesSeconds = seconds[it]
@@ -668,72 +689,76 @@ class MainActivity : ComponentActivity() {
                     var totalPagesSent = 0L
                     val softwarePasses = if (collateCopies) copies else 1
                     val pagesPerSet = countPages(jobs)
-                    val totalPagesToSend = pagesPerSet.toLong() * softwarePasses.toLong()
+                    val sheetsPerSet = (pagesPerSet + pagesPerSheet - 1) / pagesPerSheet
+                    val totalPagesToSend = sheetsPerSet.toLong() * softwarePasses.toLong()
                     for (copyIndex in 0 until softwarePasses) {
-                        // If the previous collated set had an odd page count,
-                        // explicitly select the next sheet's front side.
-                        // PCL ESC&a1G advances to the next front side and skips
-                        // the unused back side without relying on a plain form feed.
-                        if (copyIndex > 0 && duplexMode != 0 && pagesPerSet % 2 == 1) {
+                        if (copyIndex > 0 && duplexMode != 0 && sheetsPerSet % 2 == 1) {
                             output.write("\u001b&a1G".toByteArray(Charsets.US_ASCII))
                             output.flush()
                         }
-                    jobs.forEachIndexed { fileIndex, uri ->
-                        val name = queryName(uri)
-                        val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
-                        if (mime.contains("pdf") || name.lowercase().endsWith(".pdf")) {
-                            val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF: $name")
-                            pfd.use { descriptor ->
-                                PdfRenderer(descriptor).use { renderer ->
-                                    if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
-                                    val pageRange = pdfPageRanges[uri.toString()] ?: (1..renderer.pageCount)
-                                    for (pageNumber in pageRange) {
-                                        val index = pageNumber - 1
-                                        runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: $name\nإرسال الصفحة $pageNumber من ${renderer.pageCount}..." }
-                                        renderer.openPage(index).use { page ->
-                                            val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
-                                            try {
-                                                Canvas(bitmap).drawColor(Color.WHITE)
-                                                // Keep PDF content inside the Ricoh's printable side margins.
-                                                // The full A4 raster is still sent; only the content is inset.
-                                                val sideSafeMargin = 55f
-                                                val scale = min((2480f - sideSafeMargin * 2f) / page.width, 3508f / page.height)
-                                                val renderWidth = (page.width * scale).toInt()
-                                                val renderHeight = (page.height * scale).toInt()
-                                                val left = (2480 - renderWidth) / 2
-                                                val top = (3508 - renderHeight) / 2
-                                                page.render(bitmap, Rect(left, top, left + renderWidth, top + renderHeight), null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                                sendBitmapAsPcl(output, bitmap, darknessThreshold)
-                                                output.flush()
-                                                totalPagesSent++
-                                            } finally {
-                                                bitmap.recycle()
-                                            }
-                                            pauseBetweenPages(totalPagesSent, totalPagesToSend)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (mime.startsWith("image/")) {
-                            runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: تجهيز الصورة $name..." }
-                            val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة: $name")
-                            val page = try { makeA4Page(bitmap) } finally { bitmap.recycle() }
+                        val pageBatch = mutableListOf<Bitmap>()
+                        fun flushPageBatch() {
+                            if (pageBatch.isEmpty()) return
+                            val composite = composeNUpPage(pageBatch, pagesPerSheet, mergeLandscape)
                             try {
-                                sendBitmapAsPcl(output, page, darknessThreshold)
+                                sendBitmapAsPcl(output, composite, darknessThreshold, mergeLandscape)
                                 output.flush()
                                 totalPagesSent++
                             } finally {
-                                page.recycle()
+                                composite.recycle()
+                                pageBatch.forEach { if (!it.isRecycled) it.recycle() }
+                                pageBatch.clear()
                             }
                             pauseBetweenPages(totalPagesSent, totalPagesToSend)
-                        } else {
-                            error("نوع الملف غير مدعوم: $name")
                         }
-                    }
+                        jobs.forEachIndexed { fileIndex, uri ->
+                            val name = queryName(uri)
+                            val mime = contentResolver.getType(uri) ?: if (name.lowercase().endsWith(".pdf")) "application/pdf" else "image/*"
+                            if (mime.contains("pdf") || name.lowercase().endsWith(".pdf")) {
+                                val pfd = contentResolver.openFileDescriptor(uri, "r") ?: error("تعذر فتح ملف PDF: $name")
+                                pfd.use { descriptor ->
+                                    PdfRenderer(descriptor).use { renderer ->
+                                        if (renderer.pageCount == 0) error("ملف PDF فارغ: $name")
+                                        val pageRange = pdfPageRanges[uri.toString()] ?: (1..renderer.pageCount)
+                                        for (pageNumber in pageRange) {
+                                            val index = pageNumber - 1
+                                            runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: $name\nتجهيز الصفحة $pageNumber من ${renderer.pageCount}..." }
+                                            renderer.openPage(index).use { page ->
+                                                val bitmap = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+                                                try {
+                                                    Canvas(bitmap).drawColor(Color.WHITE)
+                                                    val sideSafeMargin = 55f
+                                                    val scale = min((2480f - sideSafeMargin * 2f) / page.width, 3508f / page.height)
+                                                    val renderWidth = (page.width * scale).toInt()
+                                                    val renderHeight = (page.height * scale).toInt()
+                                                    val left = (2480 - renderWidth) / 2
+                                                    val top = (3508 - renderHeight) / 2
+                                                    page.render(bitmap, Rect(left, top, left + renderWidth, top + renderHeight), null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                                    pageBatch.add(bitmap)
+                                                } catch (e: Exception) {
+                                                    bitmap.recycle()
+                                                    throw e
+                                                }
+                                            }
+                                            if (pageBatch.size >= pagesPerSheet) flushPageBatch()
+                                        }
+                                    }
+                                }
+                            } else if (mime.startsWith("image/")) {
+                                runOnUiThread { status.text = "ملف ${fileIndex + 1}/${jobs.size}: تجهيز الصورة $name..." }
+                                val bitmap = decodeImage(uri) ?: error("تعذر قراءة الصورة: $name")
+                                val page = try { makeA4Page(bitmap) } finally { bitmap.recycle() }
+                                pageBatch.add(page)
+                                if (pageBatch.size >= pagesPerSheet) flushPageBatch()
+                            } else {
+                                error("نوع الملف غير مدعوم: $name")
+                            }
+                        }
+                        flushPageBatch()
                     }
                     output.write(byteArrayOf(0x1b, 0x45))
                     output.flush()
-                    runOnUiThread { status.text = "اكتمل إرسال ${totalPagesSent} صفحة-نسخة إلى الطابعة." }
+                    runOnUiThread { status.text = "اكتمل إرسال $totalPagesSent ورقة مطبوعة إلى الطابعة." }
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "توقفت الطباعة: ${e.message ?: "تحقق من الاتصال"}" }
@@ -801,7 +826,35 @@ class MainActivity : ComponentActivity() {
         return page
     }
 
-    private fun sendBitmapAsPcl(output: BufferedOutputStream, bitmap: Bitmap, threshold: Int) {
+    private fun composeNUpPage(pages: List<Bitmap>, perSheet: Int, landscape: Boolean): Bitmap {
+        val width = if (landscape) 3508 else 2480
+        val height = if (landscape) 2480 else 3508
+        val columns = when (perSheet) {
+            2 -> if (landscape) 2 else 1
+            4 -> 2
+            else -> 1
+        }
+        val rows = (perSheet + columns - 1) / columns
+        val cellWidth = width / columns
+        val cellHeight = height / rows
+        val sheet = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        pages.forEachIndexed { index, page ->
+            val column = index % columns
+            val row = index / columns
+            val scale = min(cellWidth.toFloat() / page.width, cellHeight.toFloat() / page.height)
+            val drawWidth = (page.width * scale).toInt()
+            val drawHeight = (page.height * scale).toInt()
+            val left = column * cellWidth + (cellWidth - drawWidth) / 2
+            val top = row * cellHeight + (cellHeight - drawHeight) / 2
+            canvas.drawBitmap(page, null, Rect(left, top, left + drawWidth, top + drawHeight), paint)
+        }
+        return sheet
+    }
+
+    private fun sendBitmapAsPcl(output: BufferedOutputStream, bitmap: Bitmap, threshold: Int, landscape: Boolean = false) {
         val width = bitmap.width
         val height = bitmap.height
         fun command(value: String) { output.write(value.toByteArray(Charsets.US_ASCII)) }
@@ -810,7 +863,7 @@ class MainActivity : ComponentActivity() {
         // leaving the cursor there while sending a full-height raster can
         // push the bottom of the image beyond the page and clip it.
         command("\u001b&l26A") // A4
-        command("\u001b&l0O")  // Portrait
+        command(if (landscape) "\u001b&l1O" else "\u001b&l0O")  // Page orientation
         command("\u001b&l0E")  // Top margin = 0 lines
         command("\u001b&u300D") // PCL coordinate units = 300/inch
         command("\u001b*p0X")  // Absolute horizontal position = 0
